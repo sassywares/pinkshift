@@ -1,6 +1,8 @@
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { estimateTokens, getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { CAPS, counters, capabilityScore, RouterLearning, type Assessment } from "./learning.js";
+export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
 const AUTO = "pinkshift-auto";
 
@@ -70,17 +72,42 @@ export default function pinkshift(pi: ExtensionAPI) {
       } catch (error) { ctx.ui.notify(String(error), "error"); }
     },
   });
+  const learners = new Map<string, RouterLearning>();
+  let lastRoute: { learner: RouterLearning; model: string; assessment: Assessment } | undefined;
+  let feedbackRoute: typeof lastRoute;
+  pi.registerCommand("pinkshift-feedback", {
+    description: "Rate the last Pinkshift response: good or bad",
+    handler: async (args, ctx) => {
+      const rating = args.trim().toLowerCase();
+      if ((rating !== "good" && rating !== "bad") || !feedbackRoute || inRun) {
+        ctx.ui.notify("Use /pinkshift-feedback good|bad after a Pinkshift response.", "error");
+        return;
+      }
+      const route = feedbackRoute;
+      const saved = await route.learner.observe(route.model, route.assessment, rating === "good" ? "validated-good" : "validated-bad");
+      if (saved) feedbackRoute = undefined;
+      ctx.ui.notify(saved ? "Pinkshift feedback recorded." : "Pinkshift feedback could not be saved; try again.", saved ? "info" : "error");
+    },
+  });
   let inRun = false;
   let lastTurnFailed = false;
   let retries = 0;
   const unhealthy = new Set<string>();
   const resetRecovery = () => { retries = 0; unhealthy.clear(); };
-  pi.on("before_agent_start", async () => { inRun = true; lastTurnFailed = false; resetRecovery(); });
+  pi.on("before_agent_start", async () => { inRun = true; lastRoute = undefined; feedbackRoute = undefined; lastTurnFailed = false; resetRecovery(); });
   pi.on("turn_end", async (event) => {
     lastTurnFailed = event.message.stopReason === "error";
+    const route = inRun ? lastRoute : undefined;
+    lastRoute = undefined;
+    feedbackRoute = undefined;
+    const actualModel = `${event.message.provider}/${event.message.model}`;
+    if (route && route.model === actualModel && (lastTurnFailed || event.message.stopReason === "stop")) {
+      await route.learner.observe(route.model, route.assessment, lastTurnFailed ? "failure" : "success");
+      if (!lastTurnFailed) feedbackRoute = route;
+    }
     if (!lastTurnFailed) resetRecovery();
   });
-  pi.on("agent_settled", async () => { inRun = false; lastTurnFailed = false; resetRecovery(); });
+  pi.on("agent_settled", async () => { inRun = false; lastRoute = undefined; lastTurnFailed = false; resetRecovery(); });
   pi.on("session_start", async (_event, ctx) => {
     const catalog = ctx.modelRegistry.getAll();
     const providers = new Set(catalog.filter((model) => model.api !== "pi-virtual").map((model) => model.provider));
@@ -97,7 +124,7 @@ export default function pinkshift(pi: ExtensionAPI) {
         id: AUTO,
         name: general ? "Pinkshift General Auto" : "Pinkshift Auto",
         thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh"],
-        route(request, routeCtx) {
+        async route(request, routeCtx) {
           const allowed = restrictions(routeCtx.cwd);
           const enrolled = general ? providersFile(enrollmentPath(), "pinkshift/config.json") ?? [] : undefined;
           if (enrolled && !enrolled.length) {
@@ -158,11 +185,37 @@ export default function pinkshift(pi: ExtensionAPI) {
           } else if (request.reason !== "direct") {
             resetRecovery();
           }
-          // Preserve a suitable previous route, including across user turns, to avoid churn.
-          const model = previous ?? candidates.sort((a, b) =>
+          let learner = learners.get(routeCtx.cwd);
+          if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd); learners.set(routeCtx.cwd, learner); }
+          const user = request.messages.findLast((message) => message.role === "user");
+          const text = typeof user?.content === "string" ? user.content : (user?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
+          const classifierProviders = (enrolled ?? [provider]).filter((id) => !allowed || allowed.includes(id));
+          const assessment = await learner.assess(text, async () => {
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), CAPS.latencyMs);
+            try {
+              const discovered = await Promise.all(classifierProviders.map((id) =>
+                routeCtx.modelRegistry.getAvailableOfType("classifier", id, { signal: controller.signal }).catch(() => [])));
+              if (controller.signal.aborted) return undefined;
+              const classifier = discovered.flat().filter((item) =>
+                classifierProviders.includes(item.provider) && Number.isFinite(item.cost.input) && Number.isFinite(item.cost.output) &&
+                item.cost.input >= 0 && item.cost.output >= 0 &&
+                (item.cost.input * 600 + item.cost.output * 100) / 1_000_000 <= CAPS.perCall)
+                .sort((a, b) => (a.cost.input + a.cost.output) - (b.cost.input + b.cost.output))[0];
+              if (!classifier) return undefined;
+              const result = await routeCtx.modelRegistry.classify(classifier, { state: { task: text.slice(0, CAPS.textChars) }, questions: { difficulty: { type: "choice", instructions: "Classify task difficulty", criteria: { simple: "Routine task", complex: "Requires substantial reasoning" } } } }, { signal: controller.signal });
+              counters.reportedDollars += result.usage?.cost?.totalFromProvider ?? result.usage?.cost?.total ?? 0;
+              const answer = result.answers?.difficulty;
+              return result.stopReason === "stop" && answer?.type === "choice" && (answer.choice === "simple" || answer.choice === "complex") ? answer.choice : undefined;
+            } finally { clearTimeout(timeout); }
+          }, CAPS.perCall);
+          const evidence = await learner.evidence(candidates.map((item) => `${item.provider}/${item.id}`), assessment);
+          // Preserve affinity within a turn, but allow new tasks to use learned evidence.
+          const model = (request.reason === "direct" ? undefined : previous) ?? candidates.sort((a, b) =>
             (request.reason === "retry" ? Number(unhealthy.has(`${a.provider}/${a.id}`)) - Number(unhealthy.has(`${b.provider}/${b.id}`)) : 0) ||
-            b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
-          return { model, thinkingLevel: previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel };
+            capabilityScore(b, assessment) - capabilityScore(a, assessment) + 10 * ((evidence.get(`${b.provider}/${b.id}`) ?? 0) - (evidence.get(`${a.provider}/${a.id}`) ?? 0)) || b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
+          lastRoute = inRun ? { learner, model: `${model.provider}/${model.id}`, assessment } : undefined;
+          return { model, thinkingLevel: model === previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel };
         },
       });
     }

@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import pinkshift from "../src/index.ts";
+import { CAPS, counters, RouterLearning } from "../src/learning.ts";
 import {
   createAgentSession,
   estimateTokens,
@@ -111,6 +112,77 @@ function autoModel(runtime: ModelRuntime) {
   return auto!;
 }
 
+describe("F6 route classifier integration", () => {
+  test("classifier errors and timeouts fall back without blocking a new task", async () => {
+    const f = await fixture(false);
+    const physical = f.runtime.getModel(provider, small)!;
+    const handlers = new Map<string, Function>();
+    let route!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel: (model: any) => { if (model.provider === provider) route = model.route; } } as never);
+    let calls = 0;
+    const registry = { getAll: () => [physical], hasConfiguredAuth: () => true,
+      getAvailableOfType: async () => [{ provider, cost: { input: 1, output: 1 } }],
+      classify: async (_model: any, _payload: any, options: any) => {
+        calls++;
+        if (calls === 1) throw new Error("classifier failed");
+        if (calls === 2) return new Promise((resolve) => options.signal.addEventListener("abort", () => resolve(undefined)));
+        return { stopReason: "stop", answers: { difficulty: { type: "choice", choice: "simple" } } };
+      } };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    const run = (suffix: string) => route({ messages: [{ role: "user", content: [{ type: "text", text: `Consider several alternative approaches for task ${suffix}` }] }], thinkingLevel: "off", reason: "direct" }, { cwd: f.dir, modelRegistry: registry });
+    const failures = counters.failures;
+    expect((await run("alpha")).model.id).toBe(small);
+    expect((await run("beta")).model.id).toBe(small);
+    expect((await run("gamma")).model.id).toBe(small);
+    expect(calls).toBe(3);
+    expect(counters.failures - failures).toBe(2);
+  }, 5000);
+
+  test("cold fallback, scoped classifier, bounded payload, history and budget attribution", async () => {
+    const f = await fixture(false);
+    const physical = f.runtime.getModel(provider, small)!;
+    const handlers = new Map<string, Function>();
+    let route!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel: (model: any) => { if (model.provider === provider) route = model.route; } } as never);
+    const classifier = { provider, cost: { input: 1, output: 1 } };
+    let available: any[] = [];
+    const payloads: any[] = [];
+    const registry = { getAll: () => [physical], hasConfiguredAuth: () => true,
+      getAvailableOfType: async () => available,
+      classify: async (_model: any, payload: any) => { payloads.push(payload); return { stopReason: "stop", answers: { difficulty: { type: "choice", choice: "complex" } }, usage: { cost: { total: 0.0002 } } }; } };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    const run = (text: string, history: any[] = [], cwd = f.dir) => route({ messages: [...history, { role: "user", content: [{ type: "text", text }] }], thinkingLevel: "off", reason: "direct" }, { cwd, modelRegistry: registry });
+    const before = { calls: counters.calls, reported: counters.reportedDollars, writes: counters.storageWrites };
+    await run("Consider several alternative approaches for this particular task zero", [], join(f.dir, "cold"));
+    available = [{ ...classifier, provider: "excluded" }];
+    await run("Consider several alternative approaches for this particular task one", [], join(f.dir, "excluded"));
+    expect(payloads).toHaveLength(0);
+    available = [classifier];
+    const text = "Consider several alternative approaches for this particular task two";
+    await run(text);
+    await run("also consider another detail");
+    expect(payloads).toHaveLength(1);
+    expect(payloads[0].state).toEqual({ task: text });
+    const learner = new RouterLearning(join(f.dir, "pinkshift"), f.dir);
+    for (let i = 0; i < 10; i++) await learner.observe(`${provider}/${small}`, "complex", "validated-good");
+    const seededWrites = counters.storageWrites;
+    const prior = { role: "user", content: [{ type: "text", text: "private history ".repeat(500) }] };
+    await run("Consider several alternative approaches for this particular task three", [prior]);
+    expect(payloads).toHaveLength(2);
+    expect(JSON.stringify(payloads[1])).not.toContain("private history");
+    expect(JSON.stringify(payloads[1]).length).toBe(JSON.stringify(payloads[0]).length + 2);
+    await run("Consider several alternative approaches for this particular task four");
+    await run("Consider several alternative approaches for this particular task five");
+    expect(payloads).toHaveLength(CAPS.calls);
+    expect(counters.calls - before.calls).toBe(CAPS.calls + 2);
+    expect(counters.reportedDollars - before.reported).toBeCloseTo(0.0006);
+    expect(seededWrites - before.writes).toBe(10);
+    expect(counters.storageWrites).toBe(seededWrites);
+  });
+});
+
 describe("P1 real Pi SDK with disposable fake catalog", () => {
   test("general Auto fails closed until enrollment and honors project restrictions", async () => {
     const f = await fixture(false);
@@ -152,17 +224,17 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [provider, "fixture-third"] }));
     const request = { messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], thinkingLevel: "off" };
     const ctx = { cwd: f.dir, modelRegistry: registry };
-    expect(routes.get("pinkshift")!(request, ctx).model.provider).toBe(provider);
-    expect(() => routes.get("fixture-second")!(request, ctx)).toThrow("prohibited");
-    expect(routes.get("fixture-third")!(request, ctx).model.provider).toBe("fixture-third");
+    expect((await routes.get("pinkshift")!(request, ctx)).model.provider).toBe(provider);
+    await expect(routes.get("fixture-second")!(request, ctx)).rejects.toThrow("prohibited");
+    expect((await routes.get("fixture-third")!(request, ctx)).model.provider).toBe("fixture-third");
     authorized = false;
-    expect(() => routes.get("pinkshift")!(request, ctx)).toThrow("no authenticated");
+    await expect(routes.get("pinkshift")!(request, ctx)).rejects.toThrow("no authenticated");
   });
 
   test("enrollment command saves explicitly and cancellation preserves files", async () => {
     const f = await fixture(false);
     let command: any;
-    pinkshift({ on: () => {}, registerCommand: (_name: string, options: unknown) => { command = options; } } as never);
+    pinkshift({ on: () => {}, registerCommand: (name: string, options: unknown) => { if (name === "pinkshift") command = options; } } as never);
     const path = join(f.dir, "pinkshift", "config.json");
     const selections = [`[ ] ${provider}`, "Save"];
     const ctx = { hasUI: true, modelRegistry: { getAll: () => [f.runtime.getModel(provider, small)!] },
@@ -188,7 +260,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await mkdir(join(f.dir, "pinkshift"), { recursive: true });
     await writeFile(path, JSON.stringify({ providers: [provider] }));
     let command: any;
-    pinkshift({ on: () => {}, registerCommand: (_: string, options: unknown) => { command = options; } } as never);
+    pinkshift({ on: () => {}, registerCommand: (name: string, options: unknown) => { if (name === "pinkshift") command = options; } } as never);
     let resume!: (value: boolean) => void;
     let ready!: () => void;
     const waiting = new Promise<void>((resolve) => { ready = resolve; });
@@ -219,7 +291,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     expect(general.provider).toBe("pinkshift-general-2");
     await mkdir(join(f.dir, "pinkshift"), { recursive: true });
     await writeFile(join(f.dir, "pinkshift", "config.json"), JSON.stringify({ providers: ["pinkshift"] }));
-    expect(general.route({ messages: [], thinkingLevel: "off" }, { cwd: f.dir, modelRegistry: registry }).model.provider).toBe("pinkshift");
+    expect((await general.route({ messages: [], thinkingLevel: "off" }, { cwd: f.dir, modelRegistry: registry })).model.provider).toBe("pinkshift");
   });
 
   for (const enabled of [true, false]) {
@@ -357,19 +429,19 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const previous = { model: smallModel, thinkingLevel: "off" };
     const toolResult = { role: "toolResult", toolCallId: "completed-once", toolName: "fixture", content: [{ type: "text", text: "done" }], isError: false, timestamp: 0 };
     const request = { reason: "continuation", previous, thinkingLevel: "off", messages: [toolResult] };
-    expect(route(request, ctx).model.id).toBe(small);
+    expect((await route(request, ctx)).model.id).toBe(small);
     models = [largeModel];
-    expect(() => route(request, ctx)).toThrow("tool continuation");
+    await expect(route(request, ctx)).rejects.toThrow("tool continuation");
     models = [smallModel, largeModel];
     const longTail = { ...request, messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(1_800_000) }] }, toolResult] };
-    expect(() => route(longTail, ctx)).toThrow("tool continuation");
-    expect(() => route({ ...request, previous: undefined }, ctx)).toThrow("tool continuation");
-    expect(route({ ...longTail, messages: [longTail.messages[0]] }, ctx).model.id).toBe(large);
+    await expect(route(longTail, ctx)).rejects.toThrow("tool continuation");
+    await expect(route({ ...request, previous: undefined }, ctx)).rejects.toThrow("tool continuation");
+    expect((await route({ ...longTail, messages: [longTail.messages[0]] }, ctx)).model.id).toBe(large);
     expect(request.messages).toEqual([toolResult]);
     expect(f.requests).toEqual([]);
     await mkdir(join(f.dir, ".pi"), { recursive: true });
     await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [] }));
-    expect(() => route(request, ctx)).toThrow("prohibited");
+    await expect(route(request, ctx)).rejects.toThrow("prohibited");
     expect(f.requests).toEqual([]);
   });
 
@@ -389,19 +461,69 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const failed = { model: largeModel, thinkingLevel: "off", message: { errorMessage: "HTTP 503 overloaded" } };
     const request = { reason: "retry", messages: [user], thinkingLevel: "off", failed };
     await handlers.get("before_agent_start")!();
-    expect(route(request, ctx).model.id).toBe(large);
-    expect(route(request, ctx).model.id).toBe(small);
-    expect(route(request, ctx).model.id).toBe(small);
-    expect(() => route(request, ctx)).toThrow("recovery limit");
+    expect((await route(request, ctx)).model.id).toBe(large);
+    expect((await route(request, ctx)).model.id).toBe(small);
+    expect((await route(request, ctx)).model.id).toBe(small);
+    await expect(route(request, ctx)).rejects.toThrow("recovery limit");
     await handlers.get("before_agent_start")!();
     const toolResult = { role: "toolResult", toolCallId: "once", toolName: "fixture", content: [{ type: "text", text: "done" }], isError: false, timestamp: 0 };
     const toolRequest = { ...request, messages: [user, toolResult] };
-    expect(route(toolRequest, ctx).model.id).toBe(large);
-    expect(route(toolRequest, ctx).model.id).toBe(large);
+    expect((await route(toolRequest, ctx)).model.id).toBe(large);
+    expect((await route(toolRequest, ctx)).model.id).toBe(large);
     models = [smallModel];
-    expect(() => route(toolRequest, ctx)).toThrow("tool continuation");
+    await expect(route(toolRequest, ctx)).rejects.toThrow("tool continuation");
     expect(toolRequest.messages).toEqual([user, toolResult]);
     expect(f.requests).toEqual([]);
+  });
+
+  test("attribution expires on settlement and unrelated turns; failed feedback can be retried", async () => {
+    const f = await fixture(false);
+    const handlers = new Map<string, Function>();
+    const commands = new Map<string, Function>();
+    let route!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler),
+      registerCommand: (name: string, command: { handler: Function }) => commands.set(name, command.handler),
+      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+    const model = f.runtime.getModel(provider, small)!;
+    const registry = { getAll: () => [model], hasConfiguredAuth: () => true };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    const request = { reason: "direct", messages: [{ role: "user", content: "hello" }], thinkingLevel: "off" };
+    const ctx = { cwd: f.dir, modelRegistry: registry };
+    const end = { message: { provider, model: small, stopReason: "stop" } };
+    const notices: string[] = [];
+    const feedback = commands.get("pinkshift-feedback")!;
+    const ui = { ui: { notify: (message: string) => notices.push(message) } };
+    const original = RouterLearning.prototype.observe;
+    let writes = 0;
+    let fail = false;
+    RouterLearning.prototype.observe = async () => { writes++; return !fail; };
+    try {
+      await handlers.get("before_agent_start")!();
+      await route(request, ctx);
+      await handlers.get("agent_settled")!();
+      await handlers.get("turn_end")!(end);
+      expect(writes).toBe(0);
+      await route(request, ctx);
+      await handlers.get("turn_end")!(end);
+      expect(writes).toBe(0);
+      await handlers.get("before_agent_start")!();
+      await route(request, ctx);
+      await handlers.get("turn_end")!(end);
+      await handlers.get("agent_settled")!();
+      fail = true;
+      await feedback("good", ui);
+      expect(notices.at(-1)).toContain("could not be saved");
+      fail = false;
+      await feedback("good", ui);
+      expect(notices.at(-1)).toContain("recorded");
+      await handlers.get("before_agent_start")!();
+      await route(request, ctx);
+      await handlers.get("turn_end")!(end);
+      await handlers.get("turn_end")!(end);
+      await handlers.get("agent_settled")!();
+      await feedback("good", ui);
+      expect(notices.at(-1)).toContain("Use /pinkshift-feedback");
+    } finally { RouterLearning.prototype.observe = original; }
   });
 
   test("threshold cancellation is limited to the virtual Auto model", async () => {
@@ -436,18 +558,18 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const request = { messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], thinkingLevel: "off" };
     const ctx = { cwd: f.dir, modelRegistry: registry };
-    expect(route!(request, ctx).model.id).toBe(small);
+    expect((await route!(request, ctx)).model.id).toBe(small);
     const configDir = join(f.dir, ".pi");
     await mkdir(configDir, { recursive: true });
     await writeFile(join(configDir, "pinkshift.json"), JSON.stringify({ providers: [] }));
-    expect(() => route!(request, ctx)).toThrow("prohibited");
+    await expect(route!(request, ctx)).rejects.toThrow("prohibited");
     await writeFile(join(configDir, "pinkshift.json"), "{invalid");
-    expect(() => route!(request, ctx)).toThrow("invalid .pi/pinkshift.json");
+    await expect(route!(request, ctx)).rejects.toThrow("invalid .pi/pinkshift.json");
     await writeFile(join(configDir, "pinkshift.json"), JSON.stringify({ providers: provider }));
-    expect(() => route!(request, ctx)).toThrow("invalid .pi/pinkshift.json");
+    await expect(route!(request, ctx)).rejects.toThrow("invalid .pi/pinkshift.json");
     await rm(join(configDir, "pinkshift.json"));
-    expect(() => route!({ ...request, messages: [{ role: "user", content: [{ type: "image", data: "AA==", mimeType: "image/png" }] }] }, ctx)).toThrow("no authenticated");
-    expect(() => route!(request, { ...ctx, modelRegistry: { ...registry, hasConfiguredAuth: () => false } })).toThrow("no authenticated");
+    await expect(route!({ ...request, messages: [{ role: "user", content: [{ type: "image", data: "AA==", mimeType: "image/png" }] }] }, ctx)).rejects.toThrow("no authenticated");
+    await expect(route!(request, { ...ctx, modelRegistry: { ...registry, hasConfiguredAuth: () => false } })).rejects.toThrow("no authenticated");
   });
 
   test("loading and reloading is opt-in and leaves the physical selection and settings alone", async () => {
