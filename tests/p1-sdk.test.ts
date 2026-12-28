@@ -22,10 +22,13 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function fixture(compaction: boolean) {
+async function fixture(compaction: boolean, existingDir?: string) {
   await mkdir(scratch, { recursive: true });
-  const dir = await mkdtemp(join(scratch, "pinkshift-sdk-"));
-  cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  const dir = existingDir ?? await mkdtemp(join(scratch, "pinkshift-sdk-"));
+  if (!existingDir) cleanups.push(() => rm(dir, { recursive: true, force: true }));
+  const priorAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = dir;
+  cleanups.push(async () => { if (priorAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorAgentDir; });
   const settingsPath = join(dir, "settings.json");
   const settings = JSON.stringify({ defaultProvider: provider, defaultModel: small, compaction: { enabled: compaction }, retry: { enabled: false } });
   await writeFile(settingsPath, settings);
@@ -85,6 +88,116 @@ function autoModel(runtime: ModelRuntime) {
 }
 
 describe("P1 real Pi SDK with disposable fake catalog", () => {
+  test("general Auto fails closed until enrollment and honors project restrictions", async () => {
+    const f = await fixture(false);
+    const general = f.runtime.getModel("pinkshift", "pinkshift-auto")!;
+    expect(general).toBeDefined();
+    await f.session.setModel(general);
+    await f.session.prompt("empty enrollment");
+    expect(f.requests).toEqual([]);
+    expect((f.session.messages.at(-1) as any).errorMessage).toContain("Run /pinkshift");
+    await mkdir(join(f.dir, "pinkshift"), { recursive: true });
+    await writeFile(join(f.dir, "pinkshift", "config.json"), JSON.stringify({ providers: [provider] }));
+    await f.session.prompt("enrolled");
+    expect(f.requests).toEqual([large]);
+    await mkdir(join(f.dir, ".pi"), { recursive: true });
+    await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: ["not-enrolled"] }));
+    await f.session.prompt("denied");
+    expect(f.requests).toEqual([large]);
+    expect((f.session.messages.at(-1) as any).errorMessage).toContain("no enrolled providers are permitted");
+    await f.session.setModel(f.runtime.getModel(provider, small)!);
+    await f.session.prompt("manual selection remains available");
+    expect(f.requests).toEqual([large, small]);
+  });
+
+  test("general and provider Auto intersect permissions and recheck authorization", async () => {
+    const f = await fixture(false);
+    const first = f.runtime.getModel(provider, small)!;
+    const second = { ...first, provider: "fixture-second", id: "second" };
+    const third = { ...first, provider: "fixture-third", id: "third", contextWindow: 2_000_000 };
+    const handlers = new Map<string, Function>();
+    const routes = new Map<string, Function>();
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel: (model: { provider: string; route: Function }) => routes.set(model.provider, model.route) } as never);
+    let authorized = true;
+    const registry = { getAll: () => [first, second, third], hasConfiguredAuth: () => authorized };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    await mkdir(join(f.dir, "pinkshift"), { recursive: true });
+    await writeFile(join(f.dir, "pinkshift", "config.json"), JSON.stringify({ providers: [provider, "fixture-second"] }));
+    await mkdir(join(f.dir, ".pi"), { recursive: true });
+    await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [provider, "fixture-third"] }));
+    const request = { messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], thinkingLevel: "off" };
+    const ctx = { cwd: f.dir, modelRegistry: registry };
+    expect(routes.get("pinkshift")!(request, ctx).model.provider).toBe(provider);
+    expect(() => routes.get("fixture-second")!(request, ctx)).toThrow("prohibited");
+    expect(routes.get("fixture-third")!(request, ctx).model.provider).toBe("fixture-third");
+    authorized = false;
+    expect(() => routes.get("pinkshift")!(request, ctx)).toThrow("no authenticated");
+  });
+
+  test("enrollment command saves explicitly and cancellation preserves files", async () => {
+    const f = await fixture(false);
+    let command: any;
+    pinkshift({ on: () => {}, registerCommand: (_name: string, options: unknown) => { command = options; } } as never);
+    const path = join(f.dir, "pinkshift", "config.json");
+    const selections = [`[ ] ${provider}`, "Save"];
+    const ctx = { hasUI: true, modelRegistry: { getAll: () => [f.runtime.getModel(provider, small)!] },
+      ui: { select: async () => selections.shift(), confirm: async () => true, notify: () => {} } };
+    await command.handler("", ctx);
+    const saved = await readFile(path, "utf8");
+    expect(JSON.parse(saved)).toEqual({ providers: [provider] });
+    await f.session.reload();
+    expect(f.runtime.getModel("pinkshift", "pinkshift-auto")).toBeDefined();
+    expect(await readFile(path, "utf8")).toBe(saved);
+    await command.handler("", { ...ctx, ui: { ...ctx.ui, select: async () => undefined } });
+    await command.handler("", { ...ctx, ui: { ...ctx.ui, select: async () => "Save", confirm: async () => false } });
+    expect(await readFile(path, "utf8")).toBe(saved);
+    const fresh = await fixture(false, f.dir);
+    await fresh.session.setModel(fresh.runtime.getModel("pinkshift", "pinkshift-auto")!);
+    await fresh.session.prompt("persisted enrollment");
+    expect(fresh.requests).toEqual([large]);
+    expect(await readFile(f.settingsPath, "utf8")).toBe(f.settings);
+  });
+  test("stale concurrent enrollment cannot restore a revoked provider", async () => {
+    const f = await fixture(false);
+    const path = join(f.dir, "pinkshift", "config.json");
+    await mkdir(join(f.dir, "pinkshift"), { recursive: true });
+    await writeFile(path, JSON.stringify({ providers: [provider] }));
+    let command: any;
+    pinkshift({ on: () => {}, registerCommand: (_: string, options: unknown) => { command = options; } } as never);
+    let resume!: (value: boolean) => void;
+    let ready!: () => void;
+    const waiting = new Promise<void>((resolve) => { ready = resolve; });
+    const notices: string[] = [];
+    const ctx = { hasUI: true, modelRegistry: { getAll: () => [f.runtime.getModel(provider, small)!] },
+      ui: { select: async () => "Save", confirm: () => { ready(); return new Promise<boolean>((resolve) => { resume = resolve; }); }, notify: (message: string) => notices.push(message) } };
+    const stale = command.handler("", ctx);
+    await waiting;
+    const selections = [`[x] ${provider}`, "Save"];
+    await command.handler("", { ...ctx, ui: { ...ctx.ui, select: async () => selections.shift(), confirm: async () => true } });
+    resume(true);
+    await stale;
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ providers: [] });
+    expect(notices.some((message) => message.includes("changed while this dialog was open"))).toBe(true);
+  });
+
+  test("general Auto gets a free namespace when physical pinkshift exists", async () => {
+    const f = await fixture(false);
+    const physical = { ...f.runtime.getModel(provider, small)!, provider: "pinkshift" };
+    const handlers = new Map<string, Function>();
+    const registered: any[] = [];
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel: (model: unknown) => registered.push(model) } as never);
+    const registry = { getAll: () => [physical, { ...physical, provider: "pinkshift-general" }], hasConfiguredAuth: () => true };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    expect(registered.find((model) => model.provider === "pinkshift")?.name).toBe("Pinkshift Auto");
+    const general = registered.find((model) => model.name === "Pinkshift General Auto");
+    expect(general.provider).toBe("pinkshift-general-2");
+    await mkdir(join(f.dir, "pinkshift"), { recursive: true });
+    await writeFile(join(f.dir, "pinkshift", "config.json"), JSON.stringify({ providers: ["pinkshift"] }));
+    expect(general.route({ messages: [], thinkingLevel: "off" }, { cwd: f.dir, modelRegistry: registry }).model.provider).toBe("pinkshift");
+  });
+
   for (const enabled of [true, false]) {
     test(`450K retained context never downshifts or summarizes (compaction ${enabled ? "on" : "off"})`, async () => {
       const f = await fixture(enabled);
@@ -110,7 +223,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
 
   test("threshold cancellation is limited to the virtual Auto model", async () => {
     const handlers = new Map<string, Function>();
-    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler) } as never);
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {} } as never);
     const before = handlers.get("session_before_compact")!;
     const auto = { id: "pinkshift-auto", api: "pi-virtual" };
     expect(await before({ reason: "threshold" }, { model: auto })).toEqual({ cancel: true });
@@ -133,7 +246,8 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const handlers = new Map<string, Function>();
     let route: Function | undefined;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler),
-      registerVirtualModel: (model: { route: Function }) => { route = model.route; } } as never);
+      registerCommand: () => {},
+      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
     const physical = f.runtime.getModel(provider, small)!;
     const registry = { getAll: () => [physical], hasConfiguredAuth: () => true };
     await handlers.get("session_start")!({}, { modelRegistry: registry });

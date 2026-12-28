@@ -1,6 +1,6 @@
 # pinkshift
 
-Intelligent model routing for Pi. P1 targets provider-specific Auto: selecting it routes requests to eligible physical models from that provider. Manual physical model selections remain outside the router.
+Intelligent model routing for Pi. Provider-specific Auto routes within one provider; general Auto routes only among explicitly enrolled providers. Manual physical model selections remain outside the router.
 
 ## Clean install
 
@@ -16,7 +16,10 @@ These steps load the extension from a trusted checkout; they are not an npm pack
    Alternatively, place the extension in a [Pi extension discovery location](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md#extension-locations) and reload Pi. Project-local extensions require project trust. Extensions run with your full system permissions; install only trusted code.
 3. Keep your physical model selected until you want routing. Open `/model` and select the provider's Auto entry to opt in. Provider-specific Auto does not require general Auto enrollment. Optional project restrictions in `.pi/pinkshift.json` can restrict providers; manual physical selections are not subject to those restrictions.
 
-Loading Pinkshift is intended not to change the selected model, Pi settings, enrollment or spending behavior. Ordinary Pi compaction remains separate from router-induced compaction.
+4. For cross-provider routing, run `/pinkshift`, toggle provider IDs, choose Save and confirm. Then select `pinkshift/pinkshift-auto` in `/model` (look for **Pinkshift General Auto**; if that provider namespace is occupied, it uses the first available `pinkshift-general`, `pinkshift-general-2`, etc.). Escape or declining confirmation cancels without saving. If enrollment changed in another dialog, reopen `/pinkshift` before saving; simultaneous saves are rejected rather than overwriting each other. Enrollment persists in `pinkshift/config.json` under Pi's resolved agent directory (`~/.pi/agent` by default, or `--agent-dir` / `PI_CODING_AGENT_DIR`). You can instead edit it as `{"providers":["provider-id"]}`. An absent or empty enrollment permits no general Auto requests; authenticated providers are not enrolled automatically.
+5. Optionally add `.pi/pinkshift.json` in the project, for example `{"providers":["provider-id"]}`. It can only narrow general enrollment and also restricts provider-specific Auto. An empty array denies all Auto providers; omitting the file or `providers` leaves them unrestricted. Invalid configuration fails closed. Authentication and model eligibility are checked at dispatch.
+
+Loading Pinkshift does not change the selected model, Pi settings, enrollment or spending behavior. Ordinary Pi compaction remains separate from router-induced compaction. To remove Pinkshift, stop loading the extension and remove its checkout or discovery entry; optionally delete the `pinkshift` directory under the agent directory and project `.pi/pinkshift.json`. Pinkshift does not modify Pi settings or credentials.
 
 ## P1 manual test procedure: provider Auto and physical-model preservation
 
