@@ -3,12 +3,12 @@ artifact: revision
 r: 12
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P4]
-commit: null
+commit: 76510d08df47c5937d24512c5d8bfc3309957907
 ---
 
 # R12 — Re-evaluate an eligible previous route on new tasks
@@ -44,3 +44,6 @@ The user approved the two interface changes separately and requested the routing
   - Answer: “confirmed” — approved adaptive switching and implementation of R11 and R12.
 
 ## Recorded
+
+- R12.1 applied: an eligible previous model no longer prevents consideration of other candidates on user turns. D24 protects tool continuity, pins and eligibility; classification uses verified user input, not appended extension context.
+- R12.2 applied: bounded adaptive workload evidence, cache economics and headroom guide switches in both directions. A demonstrated shortfall can justify an immediate upgrade. Offline SDK fixtures observed Luna → Astra → Astra and Luna ×4 → Astra ×3 → Luna without compaction. Full offline suite: 113 passed, 0 skipped. No earlier decision removed. Manual QA pending.

@@ -199,4 +199,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R09](revisions/R09-enrollment-copy.md) | 2026-12-28 | amend | P2 | Clarify general vs provider-scoped enrollment in the checklist | applied |
 | [R10](revisions/R10-feedback-subcommand.md) | 2026-12-28 | amend | P4 | Consolidate feedback under /pinkshift | applied |
 | [R11](revisions/R11-capability-evidence.md) | 2026-12-28 | gap, amend | P4 | Rank by task quality with a bundled and refreshable capability catalog | applied |
-| [R12](revisions/R12-turn-affinity.md) | 2026-12-28 | gap, amend | P4 | Reassess user turns and switch only for material changes or proven shortfalls | open |
+| [R12](revisions/R12-turn-affinity.md) | 2026-12-28 | gap, amend | P4 | Reassess user turns and switch only for material changes or proven shortfalls | applied |
