@@ -34,6 +34,7 @@ async function fixture(compaction: boolean, existingDir?: string) {
   await writeFile(settingsPath, settings);
   const requests: string[] = [];
   let summaries = 0;
+  let failNextRequest = false;
   const runtime = await ModelRuntime.create({
     authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false,
   });
@@ -55,7 +56,13 @@ async function fixture(compaction: boolean, existingDir?: string) {
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: "stop" as const, timestamp: Date.now(),
       };
-      stream.push({ type: "done", reason: "stop", message });
+      if (failNextRequest) {
+        failNextRequest = false;
+        const failure = { ...message, stopReason: "error" as const, errorMessage: "fixture summary failure" };
+        stream.push({ type: "error", reason: "error", error: failure });
+      } else {
+        stream.push({ type: "done", reason: "stop", message });
+      }
       stream.end();
       return stream;
     },
@@ -78,7 +85,8 @@ async function fixture(compaction: boolean, existingDir?: string) {
   });
   cleanups.push(async () => { session.dispose(); });
   await session.bindExtensions({});
-  return { dir, settingsPath, settings, runtime, history, session, requests, get summaries() { return summaries; } };
+  return { dir, settingsPath, settings, runtime, history, session, requests,
+    failNextRequest() { failNextRequest = true; }, get summaries() { return summaries; } };
 }
 
 function autoModel(runtime: ModelRuntime) {
@@ -219,6 +227,83 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const last = f.session.messages.at(-1);
     expect(last?.role).toBe("assistant");
     expect(last && "errorMessage" in last ? last.errorMessage : "").toContain("no authenticated");
+  });
+
+  test("failed manual summary preserves history and does not resume the request", async () => {
+    const f = await fixture(true);
+    await f.session.prompt("first " + "x".repeat(100_000));
+    await f.session.prompt("second " + "y".repeat(100_000));
+    await f.session.setModel(autoModel(f.runtime));
+    const before = f.session.messages.slice();
+    const requestsBefore = f.requests.length;
+    f.failNextRequest();
+    await expect(f.session.compact()).rejects.toThrow("fixture summary failure");
+    expect(f.summaries).toBe(1);
+    expect(f.requests.length).toBe(requestsBefore + 1);
+    expect(f.session.messages).toEqual(before);
+    expect(f.history.getEntries().filter((entry) => entry.type === "compaction")).toEqual([]);
+  });
+
+  test("continuation rechecks retained context and permissions without replaying a tool", async () => {
+    const f = await fixture(false);
+    const handlers = new Map<string, Function>();
+    let route!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+    const smallModel = f.runtime.getModel(provider, small)!;
+    const largeModel = f.runtime.getModel(provider, large)!;
+    let models = [smallModel, largeModel];
+    const registry = { getAll: () => models, hasConfiguredAuth: () => true };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    const ctx = { cwd: f.dir, modelRegistry: registry };
+    const previous = { model: smallModel, thinkingLevel: "off" };
+    const toolResult = { role: "toolResult", toolCallId: "completed-once", toolName: "fixture", content: [{ type: "text", text: "done" }], isError: false, timestamp: 0 };
+    const request = { reason: "continuation", previous, thinkingLevel: "off", messages: [toolResult] };
+    expect(route(request, ctx).model.id).toBe(small);
+    models = [largeModel];
+    expect(() => route(request, ctx)).toThrow("tool continuation");
+    models = [smallModel, largeModel];
+    const longTail = { ...request, messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(1_800_000) }] }, toolResult] };
+    expect(() => route(longTail, ctx)).toThrow("tool continuation");
+    expect(() => route({ ...request, previous: undefined }, ctx)).toThrow("tool continuation");
+    expect(route({ ...longTail, messages: [longTail.messages[0]] }, ctx).model.id).toBe(large);
+    expect(request.messages).toEqual([toolResult]);
+    expect(f.requests).toEqual([]);
+    await mkdir(join(f.dir, ".pi"), { recursive: true });
+    await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [] }));
+    expect(() => route(request, ctx)).toThrow("prohibited");
+    expect(f.requests).toEqual([]);
+  });
+
+  test("retry bounds, transient failover, and tool-bearing retries use public route shapes", async () => {
+    const f = await fixture(false);
+    const handlers = new Map<string, Function>();
+    let route!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+    const smallModel = f.runtime.getModel(provider, small)!;
+    const largeModel = f.runtime.getModel(provider, large)!;
+    let models = [smallModel, largeModel];
+    const registry = { getAll: () => models, hasConfiguredAuth: () => true };
+    await handlers.get("session_start")!({}, { modelRegistry: registry });
+    const ctx = { cwd: f.dir, modelRegistry: registry };
+    const user = { role: "user", content: [{ type: "text", text: "hello" }], timestamp: 0 };
+    const failed = { model: largeModel, thinkingLevel: "off", message: { errorMessage: "HTTP 503 overloaded" } };
+    const request = { reason: "retry", messages: [user], thinkingLevel: "off", failed };
+    await handlers.get("before_agent_start")!();
+    expect(route(request, ctx).model.id).toBe(large);
+    expect(route(request, ctx).model.id).toBe(small);
+    expect(route(request, ctx).model.id).toBe(small);
+    expect(() => route(request, ctx)).toThrow("recovery limit");
+    await handlers.get("before_agent_start")!();
+    const toolResult = { role: "toolResult", toolCallId: "once", toolName: "fixture", content: [{ type: "text", text: "done" }], isError: false, timestamp: 0 };
+    const toolRequest = { ...request, messages: [user, toolResult] };
+    expect(route(toolRequest, ctx).model.id).toBe(large);
+    expect(route(toolRequest, ctx).model.id).toBe(large);
+    models = [smallModel];
+    expect(() => route(toolRequest, ctx)).toThrow("tool continuation");
+    expect(toolRequest.messages).toEqual([user, toolResult]);
+    expect(f.requests).toEqual([]);
   });
 
   test("threshold cancellation is limited to the virtual Auto model", async () => {

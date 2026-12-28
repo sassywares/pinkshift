@@ -75,7 +75,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 |-------|------|--------|
 | P1 | Route safely under provider-specific Auto | In progress |
 | P2 | Enroll providers for general Auto | In progress |
-| P3 | Recover without losing context | Pending |
+| P3 | Recover without losing context | In progress |
 | P4 | Classify selectively and learn locally | Pending |
 | P5 | Coordinate delegated work | Pending |
 

@@ -72,9 +72,15 @@ export default function pinkshift(pi: ExtensionAPI) {
   });
   let inRun = false;
   let lastTurnFailed = false;
-  pi.on("before_agent_start", async () => { inRun = true; lastTurnFailed = false; });
-  pi.on("turn_end", async (event) => { lastTurnFailed = event.message.stopReason === "error"; });
-  pi.on("agent_settled", async () => { inRun = false; lastTurnFailed = false; });
+  let retries = 0;
+  const unhealthy = new Set<string>();
+  const resetRecovery = () => { retries = 0; unhealthy.clear(); };
+  pi.on("before_agent_start", async () => { inRun = true; lastTurnFailed = false; resetRecovery(); });
+  pi.on("turn_end", async (event) => {
+    lastTurnFailed = event.message.stopReason === "error";
+    if (!lastTurnFailed) resetRecovery();
+  });
+  pi.on("agent_settled", async () => { inRun = false; lastTurnFailed = false; resetRecovery(); });
   pi.on("session_start", async (_event, ctx) => {
     const catalog = ctx.modelRegistry.getAll();
     const providers = new Set(catalog.filter((model) => model.api !== "pi-virtual").map((model) => model.provider));
@@ -130,9 +136,32 @@ export default function pinkshift(pi: ExtensionAPI) {
             throw new Error(`Pinkshift: no authenticated ${provider} model safely fits this request. Compact manually or select a suitable model or provider.`);
           }
           const sticky = request.reason === "retry" ? request.failed : request.previous;
-          const previous = sticky && candidates.find((model) => model.id === sticky.model.id && model.provider === sticky.model.provider);
+          let previous = sticky && candidates.find((model) => model.id === sticky.model.id && model.provider === sticky.model.provider);
+          const toolTurn = (request.reason === "retry" || request.reason === "continuation") &&
+            request.messages.slice(request.messages.findLastIndex((message) => message.role === "user") + 1).some((message) =>
+              message.role === "toolResult" || (message.role === "assistant" &&
+                Array.isArray(message.content) && message.content.some((part) => part.type === "toolCall")));
+          // Tool-bearing continuations must remain on their original physical model.
+          if ((request.reason === "retry" || request.reason === "continuation") && toolTurn && !previous) {
+            throw new Error("Pinkshift: the model for this tool continuation is unavailable or no longer fits. Check the provider or compact manually before trying again.");
+          }
+          if (request.reason === "retry") {
+            // Pi owns backoff and whether a failure is retryable. Bound our dispatches even
+            // when the user's Pi retry limit is higher, without changing their settings.
+            if (++retries > 3) throw new Error("Pinkshift: recovery limit reached. Check the provider and deliberately try again.");
+            const error = request.failed?.message.errorMessage ?? "";
+            const transient = /\b(?:429|500|502|503|504|overloaded|rate.limit|temporar(?:y|ily) unavailable)\b/i.test(error);
+            if (transient && request.failed && retries >= 2) {
+              unhealthy.add(`${request.failed.model.provider}/${request.failed.model.id}`);
+              if (!toolTurn && candidates.some((model) => !unhealthy.has(`${model.provider}/${model.id}`))) previous = undefined;
+            }
+          } else if (request.reason !== "direct") {
+            resetRecovery();
+          }
           // Preserve a suitable previous route, including across user turns, to avoid churn.
-          const model = previous ?? candidates.sort((a, b) => b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
+          const model = previous ?? candidates.sort((a, b) =>
+            (request.reason === "retry" ? Number(unhealthy.has(`${a.provider}/${a.id}`)) - Number(unhealthy.has(`${b.provider}/${b.id}`)) : 0) ||
+            b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
           return { model, thinkingLevel: previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel };
         },
       });
