@@ -188,4 +188,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R02](revisions/R02-estimated-spending.md) | 2026-12-28 | amend | P4, P5 | Reserve estimated costs across the agent tree and enforce admission limits | applied |
 | [R03](revisions/R03-provider-multiselect.md) | 2026-12-28 | amend | P2 | Select configured providers with Space and save with Enter | applied |
 | [R04](revisions/R04-model-picker.md) | 2026-12-28 | amend | P1, P2 | Group distinct Pinkshift model names | applied |
-| [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | open |
+| [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | applied |

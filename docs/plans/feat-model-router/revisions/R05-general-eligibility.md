@@ -3,12 +3,12 @@ artifact: revision
 r: 5
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 86ddc1e24a6ca04c519bfaf99690ab06821fad3e
 ---
 
 # R05 — Clarify who can receive general Pinkshift requests
@@ -46,3 +46,6 @@ commit: null
   - Answer: “yes to all” — confirmed. Only providers checked in /pinkshift, subject to project restrictions and current availability. No automatic enrollment. This confirms D4; retain its meaning.
 
 ## Recorded
+
+- R05.1 applied: D4 retains its opt-in rule and clarifies that general Pinkshift uses only checked, available providers within project restrictions. No enrollment or runtime change. Manual QA remains pending.
+  - Superseded: D4: Offer provider-specific Auto for each configured provider. Selecting it limits automatic routing to that provider and does not require enrollment in general Auto. General Auto routes only among providers the user explicitly enrolls; configuring or authenticating a provider does not enroll it (user-directed refinement of C).
