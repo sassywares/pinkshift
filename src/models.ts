@@ -5,45 +5,25 @@ type Registry = ExtensionContext["modelRegistry"];
 type Model = NonNullable<ExtensionContext["model"]>;
 export type Router = Pick<ExtensionVirtualModel, "route" | "thinkingLevels">;
 
-function providerName(registry: Registry, provider: string) {
-  if (provider === "anthropic") return "Claude";
-  if (provider === "openai-codex") return "OpenAI Codex";
-  if (provider === "deepseek") return "DeepSeek";
-  const name = registry.getProviderDisplayName?.(provider)?.trim();
-  return name && name !== provider ? name : provider.replace(/[-_]+/g, " ").replace(/\b\w/g, c => c.toUpperCase());
-}
-
-// Never reuse the old pinkshift-auto ID: its scope depended on the namespace.
-// Escape the prefix itself so IDs stay unique even as providers come and go.
 function scopedId(provider: string) {
-  const reserved = provider === "general" || provider === "pinkshift-auto" || provider.startsWith("provider-");
-  return reserved ? `provider-${provider}` : provider;
-}
-
-function entries(registry: Registry, providers: string[]) {
-  const labels = providers.map(provider => providerName(registry, provider));
-  return [
-    { id: "general", name: "Pinkshift", scope: undefined },
-    ...providers.map((scope, i) => {
-      const label = labels[i];
-      const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
-      return { id: scopedId(scope), name: `Pinkshift ${label}${duplicate ? ` (${scope})` : ""}`, scope };
-    }),
-  ];
+  // Reserve Auto and escape the escape prefix, independent of other active scopes.
+  const reserved = provider === "auto" || provider.startsWith("provider-");
+  return reserved ? `pinkshift-provider-${provider}` : `pinkshift-${provider}`;
 }
 
 export function createModelPicker(pi: ExtensionAPI) {
   let namespace = "pinkshift";
   // A queued launch must reject a removed selection, not silently treat it as manual.
   const known = new WeakSet<Model>();
-  const registered = new Map<string, { name: string; model?: Model }>();
+  const registered = new Map<string, { model: Model | undefined; scope: string | undefined }>();
+  const legacyIds = new Set<string>();
   function owns(registry: Registry, model: Model | undefined) {
     return model?.api === "pi-virtual" && known.has(model) && registry.find(model.provider, model.id) === model;
   }
   function remove(registry: Registry, id: string) {
-    const entry = registered.get(id)!;
+    const model = registered.get(id)?.model;
     // Another extension can replace a virtual pair; don't unregister its model.
-    if (!entry.model || registry.find(namespace, id) === entry.model) pi.unregisterVirtualModel(namespace, id);
+    if (!model || registry.find(namespace, id) === model) pi.unregisterVirtualModel(namespace, id);
     registered.delete(id);
   }
   function clear(registry: Registry) {
@@ -52,9 +32,8 @@ export function createModelPicker(pi: ExtensionAPI) {
   function refresh(registry: Registry, router: (scope: string | undefined, namespace: string, id: string) => Router) {
     // Capture availability before registration changes Pi's synchronous snapshot.
     const providers = configuredProviders(registry);
-    const wanted = entries(registry, providers);
-    for (const [id, entry] of registered) {
-      if (entry.model && registry.find(namespace, id) !== entry.model) registered.delete(id);
+    for (const [id, { model }] of registered) {
+      if (model && registry.find(namespace, id) !== model) registered.delete(id);
     }
     // Pi hides later physical models with the same pair. Check provider registrations
     // too, even when every model of a newly added provider would be hidden.
@@ -67,15 +46,26 @@ export function createModelPicker(pi: ExtensionAPI) {
         namespace = `pinkshift-general${suffix === 1 ? "" : `-${suffix}`}`;
       }
     }
-    for (const id of registered.keys()) {
-      if (!wanted.some(entry => entry.id === id)) remove(registry, id);
+    // Remember old scope collisions even after the conflicting provider disconnects.
+    for (const id of occupied) if (id.startsWith("pinkshift-")) legacyIds.add(id);
+    const wanted = new Map<string, string | undefined>([["pinkshift-auto", undefined]]);
+    for (const scope of providers) {
+      const id = scopedId(scope);
+      // A late catalog entry must not invalidate a live selection. Only keep the
+      // compact ID for the same owned scope; fresh registrations escape old IDs.
+      const current = registered.get(id);
+      const keep = current?.scope === scope && owns(registry, current.model);
+      wanted.set(legacyIds.has(id) && !keep ? `provider-${id}` : id, scope);
     }
-    for (const { id, name, scope } of wanted) {
-      if (registered.get(id)?.name === name) continue;
-      pi.registerVirtualModel({ provider: namespace, id, name, ...router(scope, namespace, id) });
+    for (const id of registered.keys()) {
+      if (!wanted.has(id)) remove(registry, id);
+    }
+    for (const [id, scope] of wanted) {
+      if (registered.has(id)) continue;
+      pi.registerVirtualModel({ provider: namespace, id, name: id, ...router(scope, namespace, id) });
       const model = registry.find?.(namespace, id);
       if (model?.api === "pi-virtual") known.add(model);
-      registered.set(id, { name, model });
+      registered.set(id, { model, scope });
     }
     return providers;
   }

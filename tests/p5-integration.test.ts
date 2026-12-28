@@ -42,9 +42,9 @@ test("publishes scoped physical selections and effective thinking quietly, clear
     const route = (id: string) => routes.get(id)!({
       model: virtual(id), messages: [{ role: "user", content: "Solve this reasoning task" }], reason: "direct", thinkingLevel: "high",
     }, { cwd: dir, modelRegistry: registry });
-    expect(await route("general")).toEqual({ model, thinkingLevel: "high" });
+    expect(await route("pinkshift-auto")).toEqual({ model, thinkingLevel: "high" });
     expect(selections).toEqual([{
-      scope: "general", virtualProvider: "pinkshift", virtualModel: "general",
+      scope: "general", virtualProvider: "pinkshift", virtualModel: "pinkshift-auto",
       provider: "openai-codex", model: "gpt-6.3-astra", thinkingLevel: "high",
     }]);
     expect(notifications).toEqual([]);
@@ -61,22 +61,22 @@ test("publishes scoped physical selections and effective thinking quietly, clear
     expect(notifications[0]).toContain("Classifier overhead:");
     notifications.length = 0;
     selections.length = 0;
-    await handlers.get("model_select")!({ model: virtual("deepseek") }, context);
+    await handlers.get("model_select")!({ model: virtual("pinkshift-deepseek") }, context);
     expect(selections.splice(0)).toEqual([null]);
     for (const reset of ["model_select", "thinking_level_select", "session_tree", "session_shutdown"]) {
-      expect(await route("deepseek")).toEqual({ model: deepseek, thinkingLevel: "medium" });
+      expect(await route("pinkshift-deepseek")).toEqual({ model: deepseek, thinkingLevel: "medium" });
       expect(selections.splice(0)).toEqual([{
-        scope: "provider", virtualProvider: "pinkshift", virtualModel: "deepseek",
+        scope: "provider", virtualProvider: "pinkshift", virtualModel: "pinkshift-deepseek",
         provider: "deepseek", model: "deepseek-flash", thinkingLevel: "medium",
       }]);
-      const pending = route("deepseek");
+      const pending = route("pinkshift-deepseek");
       await handlers.get(reset)!(reset === "model_select" ? { model } : {}, context);
       await pending;
       expect(selections.splice(0)).toEqual([null]);
       expect(notifications).toEqual([]);
       await command("explain", context);
       expect(notifications.pop()).toContain("No Pinkshift route");
-      if (reset === "model_select") await handlers.get(reset)!({ model: virtual("deepseek") }, context);
+      if (reset === "model_select") await handlers.get(reset)!({ model: virtual("pinkshift-deepseek") }, context);
     }
   } finally {
     host.close();
@@ -104,7 +104,7 @@ test("real routes share a root budget, narrow scope, reject pins, and defer clea
     pinkshift({ on: (n: string, f: Function) => handlers.set(n, f), registerCommand: () => {}, registerVirtualModel: (m: any) => routes.set(m.id, m.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const request = (i: number) => ({ messages: [{ role: "user", content: `Consider several alternative approaches for task number ${i}` }], reason: "direct", thinkingLevel: "off" });
-    await routes.get("a")!(request(0), { cwd: dir, modelRegistry: registry });
+    await routes.get("pinkshift-a")!(request(0), { cwd: dir, modelRegistry: registry });
     expect(() => host.prepareChild({ kind: "pin", pin: { provider: "b", model: "small" } })).toThrow("conflicts");
     // A failed launch releases its lease; the other leases represent running jobs.
     const failed = host.prepareChild({ kind: "auto" });
@@ -119,10 +119,10 @@ test("real routes share a root budget, narrow scope, reject pins, and defer clea
       pinkshift({ on: (n: string, f: Function) => childHandlers.set(n, f), registerCommand: () => {}, registerVirtualModel: (m: any) => childRoutes.set(m.id, m.route) } as never, childHost);
       try {
         await childHandlers.get("session_start")!({}, { modelRegistry: registry });
-        await expect(childRoutes.get("b")!(request(i), { cwd: dir, modelRegistry: registry })).rejects.toThrow("delegated");
+        await expect(childRoutes.get("pinkshift-b")!(request(i), { cwd: dir, modelRegistry: registry })).rejects.toThrow("delegated");
         const input = request(i + 1);
         if (i % 2) input.messages[0].content = [{ type: "text", text: `Image task ${i}` }, { type: "image", data: "fake", mimeType: "image/png" }] as any;
-        return (await childRoutes.get("a")!(input, { cwd: join(dir, `child-${i}`), modelRegistry: registry })).model;
+        return (await childRoutes.get("pinkshift-a")!(input, { cwd: join(dir, `child-${i}`), modelRegistry: registry })).model;
       } finally { childHost.close(); }
     }));
     expect(results).toHaveLength(20);

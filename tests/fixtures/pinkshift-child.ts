@@ -46,7 +46,7 @@ export default function fixture(pi: ExtensionAPI) {
   }
   if (parent) {
     pi.on("session_start", async (_event, ctx) => {
-      const auto = ctx.modelRegistry.find("pinkshift", "fixture");
+      const auto = ctx.modelRegistry.find("pinkshift", "pinkshift-fixture");
       if (!auto || !await pi.setModel(auto)) throw new Error("fixture could not select Auto");
       pi.setThinkingLevel("high");
     });

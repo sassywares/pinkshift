@@ -1,6 +1,6 @@
 # pinkshift
 
-Intelligent model routing for Pi. **Pinkshift** routes only among explicitly enrolled providers. A named choice such as **Pinkshift Claude** stays with that provider. Manual physical model selections bypass the router.
+Intelligent model routing for Pi. `pinkshift-auto` routes only among explicitly enrolled providers. A scoped choice such as `pinkshift-anthropic` stays with that provider. Manual physical model selections bypass the router.
 
 ## Clean install
 
@@ -14,9 +14,9 @@ These steps load the extension from a trusted checkout; they are not an npm pack
    ```
 
    Alternatively, place the extension in a [Pi extension discovery location](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/extensions.md#extension-locations) and reload Pi. Project-local extensions require project trust. Extensions run with your full system permissions; install only trusted code.
-3. Keep your physical model selected until you want routing. For one provider, search `/model` for `pinkshift` and select its named entry, such as **Pinkshift OpenAI Codex**. This does not require enrollment. Optional project restrictions in `.pi/pinkshift.json` can restrict providers; manual physical selections are not subject to those restrictions.
+3. Keep your physical model selected until you want routing. For one provider, search `/model` for `pinkshift` and select its scoped entry, such as `pinkshift-openai-codex [pinkshift]`. This does not require enrollment. Optional project restrictions in `.pi/pinkshift.json` can restrict providers; manual physical selections are not subject to those restrictions.
 
-4. For cross-provider routing, run `/pinkshift` or `/pinkshift enroll` in Pi’s interactive terminal. The checklist shows only configured providers with an available physical chat model. Use **↑/↓** to move, **Space** to check or uncheck providers, **Enter** to save once, or **Esc** to discard edits. Then select **Pinkshift** (`pinkshift/general`) in `/model`.
+4. For cross-provider routing, run `/pinkshift` or `/pinkshift enroll` in Pi’s interactive terminal. The checklist shows only configured providers with an available physical chat model. Use **↑/↓** to move, **Space** to check or uncheck providers, **Enter** to save once, or **Esc** to discard edits. Then select `pinkshift-auto [pinkshift]` in `/model`.
 
    If enrollment changed in another dialog, reopen `/pinkshift` before saving; simultaneous saves are rejected rather than overwriting each other. Enrollment persists in `pinkshift/config.json` under Pi's resolved agent directory (`~/.pi/agent` by default, or `--agent-dir` / `PI_CODING_AGENT_DIR`). Disconnected providers stay enrolled but hidden; to remove one, uncheck it after reconnecting or delete its ID from the file’s `{"providers":["provider-id"]}` list. If no providers are available, the command leaves enrollment unchanged. An absent or empty enrollment permits no general Auto requests; authenticated providers are not enrolled automatically.
 5. Optionally add `.pi/pinkshift.json` in the project, for example `{"providers":["provider-id"]}`. It can only narrow general enrollment and also restricts provider-specific Auto. An empty array denies all Auto providers; omitting the file or `providers` leaves them unrestricted. Invalid configuration fails closed. Authentication and model eligibility are checked at dispatch.
@@ -37,20 +37,23 @@ Loading Pinkshift does not change the selected model, Pi settings, enrollment or
 
 ## Model picker and migration
 
-In Pi 1.11, `/model` shows an ID, a distinct name in parentheses, and a provider badge. In the **all** view, look for these rows:
+In Pi 1.11, Pinkshift uses the same ID and name so `/model` shows just the ID and provider badge. In the **all** view, look for these rows:
 
 | Picker row | Selection ID |
 | --- | --- |
-| general (Pinkshift) [pinkshift] | `pinkshift/general` |
-| anthropic (Pinkshift Claude) [pinkshift] | `pinkshift/anthropic` |
-| deepseek (Pinkshift DeepSeek) [pinkshift] | `pinkshift/deepseek` |
-| openai-codex (Pinkshift OpenAI Codex) [pinkshift] | `pinkshift/openai-codex` |
+| `pinkshift-auto [pinkshift]` | `pinkshift/pinkshift-auto` |
+| `pinkshift-anthropic [pinkshift]` | `pinkshift/pinkshift-anthropic` |
+| `pinkshift-deepseek [pinkshift]` | `pinkshift/pinkshift-deepseek` |
+| `pinkshift-openai-codex [pinkshift]` | `pinkshift/pinkshift-openai-codex` |
 
 Only the general row is unconditional. Each scoped row requires a configured provider with an available physical chat model in Pi’s snapshot, not merely a catalog listing. After changing credentials, open `/pinkshift` (Esc leaves enrollment unchanged) or reload to refresh the group. Pinkshift also checks on session start and model selection; Pi exposes no login/logout event. General is registered first, but Pi prioritizes the current and default models, and search and scoped views can reorder or filter rows.
 
-**Upgrading:** Restart Pi and reselect the intended row. Replace old general `pinkshift/pinkshift-auto` references with `pinkshift/general` and old scoped `<physical-provider>/pinkshift-auto` references with `pinkshift/<physical-provider>`. Check saved defaults, scoped lists and host configuration yourself. There are no legacy aliases or automatic settings edits. When the old model is missing, Pi can resume on the last physical model that answered. Public picker entries register at session start, so check the selection in `/model` rather than assuming startup resolution.
+**Upgrading:** Restart Pi and reselect the intended row in `/model`. Replace `pinkshift/general` with `pinkshift/pinkshift-auto` and scoped IDs such as `pinkshift/deepseek` with `pinkshift/pinkshift-deepseek`. Update saved defaults, scoped lists and host configuration yourself. There are no aliases or automatic settings edits. Public entries register at session start, so startup may fall back to a physical model.
 
-If `pinkshift` is occupied, the entire group uses the first free `pinkshift-general`, `pinkshift-general-2`, etc. Use the badge and the old selection’s **scope**, not just its prefix: a physical provider named `pinkshift` previously had its own scoped `pinkshift/pinkshift-auto`. Scoped IDs equal the physical provider ID except that `general`, `pinkshift-auto` and IDs starting with `provider-` gain a `provider-` prefix. Enrollment and project restrictions still use the original physical provider IDs.
+Migrate by **scope**, not by prefix alone. Older `<physical-provider>/pinkshift-auto` entries were scoped to that provider, even if the provider was called `pinkshift`. A previous `pinkshift/pinkshift-deepseek` could have meant the literal provider `pinkshift-deepseek`, now `pinkshift/pinkshift-pinkshift-deepseek`. Review saved selections even if the ID still resolves: Pinkshift cannot detect providers removed before startup.
+
+- If the `pinkshift` namespace is occupied, use the badge shown for the whole group: `pinkshift-general`, `pinkshift-general-2`, etc.
+- Scoped IDs start with `pinkshift-`. Physical `auto` and IDs starting with `provider-` receive an extra `provider-` after that prefix (for example, `pinkshift-provider-auto`). If the result matches a previous scoped ID for a provider seen in the catalog, new registrations gain a leading `provider-` (for example, `provider-pinkshift-deepseek`). If the conflict appears later, the existing row keeps its ID until it is removed. Enrollment and project restrictions always use physical provider IDs.
 
 ## Compaction and recovery (Pi 1.11.0)
 
@@ -80,5 +83,5 @@ In a disposable fake catalog, retain approximately 450K tokens and remove the 1M
 ### P1-Q2 — opt-in installation
 
 1. In a fresh disposable setup, select a physical model and capture the settings, enrollment state and fake request counters. Install and reload Pinkshift without selecting Auto.
-2. Confirm that `/model` offers one **Pinkshift** and one named choice per configured, available provider, with no startup prompt, settings change, enrollment or extra inference. Send a test message and confirm the physical model still answers.
+2. Confirm that `/model` offers one `pinkshift-auto` and one scoped choice per configured, available provider, with no startup prompt, settings change, enrollment or extra inference. Send a test message and confirm the physical model still answers.
 3. Select a provider’s named Pinkshift entry explicitly and confirm subsequent dispatch is through an eligible physical model of that provider. Verify the request and summary logs rather than relying only on the selected model label.

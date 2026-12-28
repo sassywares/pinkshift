@@ -37,7 +37,7 @@ for (const late of [false, true]) test(`routed ${late ? "late overrun" : "overfl
       classify: async () => { calls++; return late ? await new Promise(r => { resolve = r; }) : { usage: { cost: { total: Number.MAX_VALUE } } }; } };
     pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
+    const route = (text: string) => routes.get("pinkshift-fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     expect((await route("Consider several possible approaches to this task" )).model).toBe(model);
     if (late) {
       resolve({ usage: { cost: { total: 1 } }, stopReason: "stop", answers: { difficulty: { type: "choice", choice: "complex" } } });
@@ -63,7 +63,7 @@ test("a rejected classifier retains its precharge but releases the pending oblig
       classify: async () => { calls++; throw new Error("unknown usage"); } };
     pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
+    const route = (text: string) => routes.get("pinkshift-fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     await route("Consider several possible approaches to this task");
     const state = JSON.parse(readFileSync(join(host.budget()!.directory, "state.json"), "utf8"));
     expect(state.spent.costNanos).toBeGreaterThan(0);
@@ -86,7 +86,7 @@ test("concurrent routed siblings overlap, but a later route waits for unresolved
       classify: async () => { calls++; return await new Promise(r => resolves.push(r)); } };
     pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
+    const route = (text: string) => routes.get("pinkshift-fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     const first = route("Consider several possible approaches to this task");
     const second = route("Compare different possible methods for this task");
     await Bun.sleep(100);
@@ -113,7 +113,7 @@ test("dense escaped requests and higher price tiers are included in the precharg
       classify: async (_model: any, request: any) => { payload = request; return {}; } };
     pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    await routes.get("fake")!({ messages: [{ role: "user", content: `Consider possible approaches ${'"\\😀'.repeat(100)}` }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
+    await routes.get("pinkshift-fake")!({ messages: [{ role: "user", content: `Consider possible approaches ${'"\\😀'.repeat(100)}` }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     expect(payload).toBeDefined();
     const state = JSON.parse(readFileSync(join(host.budget()!.directory, "state.json"), "utf8"));
     expect(state.spent.costNanos).toBeGreaterThanOrEqual(Math.ceil((Buffer.byteLength(JSON.stringify(payload)) * 0.1 + 512 * 0.2) * 1000));
@@ -136,7 +136,7 @@ test("concurrent oversized routes never discover or dispatch an unbounded classi
       classify: async () => { calls++; throw new Error("must not dispatch"); } };
     pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => routes.get("fake")!(
+    const results = await Promise.all(Array.from({ length: 20 }, (_, i) => routes.get("pinkshift-fake")!(
       { messages: [{ role: "user", content: `Consider multiple approaches ${i} ${"x".repeat(100000)}` }], reason: "direct", thinkingLevel: "off" },
       { cwd: dir, modelRegistry: registry },
     )));

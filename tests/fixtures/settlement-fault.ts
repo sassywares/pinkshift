@@ -40,7 +40,7 @@ test(`${fault} on ${outcome} settlement fails closed after restoration`, async (
       classify: async () => { calls++; armed = true; if (outcome === "rejected") throw new Error("unknown usage"); return { usage: { cost: { total: 1 } } }; } };
     pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
+    const route = (text: string) => routes.get("pinkshift-fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     expect((await route("Consider several possible approaches to this task")).model).toBe(model);
     expect(hits).toBe(1);
     armed = false;
