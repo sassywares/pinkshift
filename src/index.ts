@@ -1,6 +1,10 @@
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { cleanupBudget, createBudget, type BudgetHandle } from "./budget.js";
+import { prepareDelegation, readDelegationContext, type ChildSelection } from "./delegation.js";
 import { estimateTokens, getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { CAPS, counters, capabilityScore, RouterLearning, type Assessment } from "./learning.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
@@ -33,10 +37,68 @@ function restrictions(cwd: string) {
 
 function enrollmentPath() { return join(getAgentDir(), "pinkshift", "config.json"); }
 
-export default function pinkshift(pi: ExtensionAPI) {
+/** Opt-in host boundary. Hold a lease until each foreground or background child exits. */
+export function createRoutingHost(env: Record<string, string | undefined> = process.env, directory = tmpdir()) {
+  const inherited = readDelegationContext(env);
+  let handle: BudgetHandle | undefined;
+  if (inherited) {
+    try {
+      const parsed = JSON.parse(inherited.budgetHandle);
+      if (typeof parsed?.directory === "string" && typeof parsed?.id === "string") handle = parsed;
+    } catch { /* invalid handles fail local */ }
+  }
+  let scope: { providers: string[]; cwd: string; general: boolean } | undefined;
+  let leases = 0;
+  let closing = false;
+  const cleanup = () => { if (closing && !leases && handle && !inherited && cleanupBudget(handle)) handle = undefined; };
+  return {
+    inherited,
+    setScope(providers: string[], cwd: string, general: boolean) { scope = { providers, cwd, general }; },
+    budget() {
+      if (closing) return undefined;
+      if (!handle && !inherited) {
+        try { handle = createBudget(directory, { calls: CAPS.calls, costNanos: Math.round(CAPS.dollars * 1e9), latencyMs: CAPS.calls * CAPS.latencyMs }); } catch { return undefined; }
+      }
+      return handle;
+    },
+    hold() {
+      if (closing) return undefined;
+      leases++;
+      let released = false;
+      return () => { if (!released) { released = true; leases--; cleanup(); } };
+    },
+    prepareChild(selection: ChildSelection, providers: readonly string[] = scope?.providers ?? [], childCwd = scope?.cwd) {
+      if (!scope || !childCwd || closing) throw new Error("Pinkshift: no active Auto routing scope");
+      const parentAllowed = restrictions(scope.cwd);
+      const childAllowed = restrictions(childCwd);
+      const enrolled = scope.general ? providersFile(enrollmentPath(), "pinkshift/config.json") ?? [] : undefined;
+      const liveScope = scope.providers.filter(p => (!parentAllowed || parentAllowed.includes(p)) &&
+        (!childAllowed || childAllowed.includes(p)) && (!enrolled || enrolled.includes(p)));
+      const budget = this.budget();
+      if (!budget) throw new Error("Pinkshift: shared budget unavailable");
+      const prepared = prepareDelegation({ parent: "auto", env, providers: providers.filter(p => liveScope.includes(p)), budgetHandle: inherited?.budgetHandle ?? JSON.stringify(budget), selection })!;
+      const release = this.hold()!;
+      return { ...prepared, release };
+    },
+    close() { closing = true; cleanup(); },
+  };
+}
+
+export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) {
+  let explanation: string | undefined;
+  const publish = (selection: { provider: string; model: string; thinkingLevel: string } | null) => {
+    try { pi.events?.emit("pinkshift:selection", selection); } catch { /* optional consumers cannot disrupt routing */ }
+  };
+  pi.on("model_select", async (event) => {
+    if (event.model.id !== AUTO || event.model.api !== "pi-virtual") { explanation = undefined; publish(null); }
+  });
+  pi.on("session_shutdown", async () => { host.close(); });
   pi.registerCommand("pinkshift", {
-    description: "Manage general Auto provider enrollment",
-    handler: async (_args, ctx) => {
+    description: "Manage enrollment, or explain the last route with /pinkshift explain",
+    handler: async (args, ctx) => {
+      const command = args.trim();
+      if (command === "explain") { ctx.ui.notify(explanation ?? "No Pinkshift route to explain yet.", "info"); return; }
+      if (command !== "" && command !== "enroll") { ctx.ui.notify("Use /pinkshift, /pinkshift enroll, or /pinkshift explain.", "error"); return; }
       if (!ctx.hasUI) { ctx.ui.notify("Pinkshift enrollment requires interactive UI.", "error"); return; }
       try {
         const path = enrollmentPath();
@@ -126,6 +188,7 @@ export default function pinkshift(pi: ExtensionAPI) {
         thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh"],
         async route(request, routeCtx) {
           const allowed = restrictions(routeCtx.cwd);
+          const inherited = host.inherited;
           const enrolled = general ? providersFile(enrollmentPath(), "pinkshift/config.json") ?? [] : undefined;
           if (enrolled && !enrolled.length) {
             throw new Error("Pinkshift: general Auto has no enrolled providers. Run /pinkshift to enroll providers.");
@@ -136,6 +199,12 @@ export default function pinkshift(pi: ExtensionAPI) {
           if (!general && allowed && !allowed.includes(provider)) {
             throw new Error(`Pinkshift: provider ${provider} is prohibited by .pi/pinkshift.json.`);
           }
+          if (!general && inherited && !inherited.providers.includes(provider)) {
+            throw new Error(`Pinkshift: provider ${provider} conflicts with delegated provider scope.`);
+          }
+          const scopedProviders = (enrolled ?? [provider]).filter(id => (!allowed || allowed.includes(id)) && (!inherited || inherited.providers.includes(id)));
+          if (!scopedProviders.length) throw new Error("Pinkshift: delegated provider scope permits no Auto providers.");
+          host.setScope(scopedProviders, routeCtx.cwd, general);
           const hasImage = request.messages.some((message) =>
             Array.isArray(message.content) && message.content.some((part) => part.type === "image"));
           // Combine Pi's transcript estimate with the most recent measured usage; either can
@@ -152,8 +221,9 @@ export default function pinkshift(pi: ExtensionAPI) {
             }
           }
           const input = Math.max(estimated, measured);
-          const candidates = routeCtx.modelRegistry.getAll().filter((model) =>
-            (enrolled !== undefined ? enrolled.includes(model.provider) && (!allowed || allowed.includes(model.provider)) : model.provider === provider) && model.api !== "pi-virtual" &&
+          const catalog = routeCtx.modelRegistry.getAll();
+          const candidates = catalog.filter((model) =>
+            scopedProviders.includes(model.provider) && model.api !== "pi-virtual" &&
             routeCtx.modelRegistry.hasConfiguredAuth(model) && model.input.includes("text") &&
             (!hasImage || model.input.includes("image")) &&
             Number.isFinite(model.contextWindow) && Number.isFinite(model.maxTokens) &&
@@ -189,33 +259,28 @@ export default function pinkshift(pi: ExtensionAPI) {
           if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd); learners.set(routeCtx.cwd, learner); }
           const user = request.messages.findLast((message) => message.role === "user");
           const text = typeof user?.content === "string" ? user.content : (user?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
-          const classifierProviders = (enrolled ?? [provider]).filter((id) => !allowed || allowed.includes(id));
-          const assessment = await learner.assess(text, async () => {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), CAPS.latencyMs);
-            try {
-              const discovered = await Promise.all(classifierProviders.map((id) =>
-                routeCtx.modelRegistry.getAvailableOfType("classifier", id, { signal: controller.signal }).catch(() => [])));
-              if (controller.signal.aborted) return undefined;
-              const classifier = discovered.flat().filter((item) =>
-                classifierProviders.includes(item.provider) && Number.isFinite(item.cost.input) && Number.isFinite(item.cost.output) &&
-                item.cost.input >= 0 && item.cost.output >= 0 &&
-                (item.cost.input * 600 + item.cost.output * 100) / 1_000_000 <= CAPS.perCall)
-                .sort((a, b) => (a.cost.input + a.cost.output) - (b.cost.input + b.cost.output))[0];
-              if (!classifier) return undefined;
-              const result = await routeCtx.modelRegistry.classify(classifier, { state: { task: text.slice(0, CAPS.textChars) }, questions: { difficulty: { type: "choice", instructions: "Classify task difficulty", criteria: { simple: "Routine task", complex: "Requires substantial reasoning" } } } }, { signal: controller.signal });
-              counters.reportedDollars += result.usage?.cost?.totalFromProvider ?? result.usage?.cost?.total ?? 0;
-              const answer = result.answers?.difficulty;
-              return result.stopReason === "stop" && answer?.type === "choice" && (answer.choice === "simple" || answer.choice === "complex") ? answer.choice : undefined;
-            } finally { clearTimeout(timeout); }
-          }, CAPS.perCall);
+          // The SDK does not enforce input, output, cost or latency limits for
+          // classify. Reservations and abort signals cannot bound provider spend,
+          // so never dispatch it; the learner falls back to local assessment.
+          const assessment = await learner.assess(text, async () => undefined, CAPS.perCall);
           const evidence = await learner.evidence(candidates.map((item) => `${item.provider}/${item.id}`), assessment);
           // Preserve affinity within a turn, but allow new tasks to use learned evidence.
           const model = (request.reason === "direct" ? undefined : previous) ?? candidates.sort((a, b) =>
             (request.reason === "retry" ? Number(unhealthy.has(`${a.provider}/${a.id}`)) - Number(unhealthy.has(`${b.provider}/${b.id}`)) : 0) ||
             capabilityScore(b, assessment) - capabilityScore(a, assessment) + 10 * ((evidence.get(`${b.provider}/${b.id}`) ?? 0) - (evidence.get(`${a.provider}/${a.id}`) ?? 0)) || b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
           lastRoute = inRun ? { learner, model: `${model.provider}/${model.id}`, assessment } : undefined;
-          return { model, thinkingLevel: model === previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel };
+          const thinkingLevel = clampThinkingLevel(model, model === previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel);
+          const excluded = catalog.filter(item => item.api !== "pi-virtual" && !candidates.includes(item)).map(item => {
+            const reasons = [];
+            if (!scopedProviders.includes(item.provider)) reasons.push("outside provider scope");
+            else if (!routeCtx.modelRegistry.hasConfiguredAuth(item)) reasons.push("no configured authentication");
+            if (!item.input.includes("text") || (hasImage && !item.input.includes("image"))) reasons.push("input modality");
+            if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + Math.max(16384, item.maxTokens, Math.ceil(input * 0.2)) >= item.contextWindow) reasons.push("context fit");
+            return `${item.provider}/${item.id} (${reasons.join(", ")})`;
+          });
+          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${model === previous && request.reason !== "direct" ? "continuity" : `ranked for ${assessment} task using capability and learned evidence`}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${candidates.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: 0 calls, 0ms, $0.000000 reported (local fallback; SDK classifier bounds unavailable).`;
+          publish({ provider: model.provider, model: model.id, thinkingLevel });
+          return { model, thinkingLevel };
         },
       });
     }
