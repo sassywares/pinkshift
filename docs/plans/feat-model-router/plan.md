@@ -112,7 +112,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 **Work (vertical):**
 - Keep user enrollment separate from project restrictions. Intersect permissions before model or classifier selection. Handle empty enrollment, revoked authorization and explicit provider selections. Include setup and removal instructions.
 
-**Done when:** An empty set makes no external requests. Only globally enrolled and project-permitted providers can receive general Auto requests. Use a persistent configured-provider checklist in /pinkshift: Space toggles without resetting the cursor, Enter saves once and confirms “You’re all set. Let’s get to work.”, and Escape cancels. Preserve conflict checks and disconnected enrollments unless explicitly removed. (R03)
+**Done when:** An empty set makes no external requests. Only globally enrolled and project-permitted providers can receive general Auto requests. Use a persistent configured-provider checklist in /pinkshift: Space toggles without resetting the cursor, Enter saves once and confirms “You’re all set. Let’s get to work.”, and Escape cancels. Preserve conflict checks and disconnected enrollments unless explicitly removed. (R03) Explain in the checklist that enrollment applies only to general Auto, not to the availability of provider-specific models. (R09)
 
 #### QA — P2 (Manual)
 
@@ -191,3 +191,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | applied |
 | [R06](revisions/R06-route-footer.md) | 2026-12-28 | amend | P5 | Render actual general and provider routes in Usage | applied |
 | [R07](revisions/R07-subagent-routing.md) | 2026-12-28 | amend | P5 | Wire real subagent dispatch to Pinkshift | applied |
+| [R09](revisions/R09-enrollment-copy.md) | 2026-12-28 | amend | P2 | Clarify general vs provider-scoped enrollment in the checklist | open |

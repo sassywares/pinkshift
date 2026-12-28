@@ -46,6 +46,7 @@ export async function chooseProviders(ctx: ExtensionContext, choices: readonly s
       render(width) {
         const title = theme.fg("accent", theme.bold("Pinkshift · Providers"));
         const count = theme.fg("muted", `${draft.size - hidden}/${choices.length} selected`);
+        const help = "These choices only affect Auto. You can still see and select Pinkshift routes for unchecked providers.";
         const hints = "↑↓ move  •  Space toggle  •  Enter save  •  Esc cancel";
         const focused = list.getSelectedItem()!;
         // SelectList reserves two columns each for the arrow and right margin.
@@ -54,6 +55,7 @@ export async function chooseProviders(ctx: ExtensionContext, choices: readonly s
           : [];
         return [
           `${title}  ${count}`,
+          ...wrapTextWithAnsi(help, Math.max(1, width)).map(line => theme.fg("muted", line)),
           ...list.render(width),
           ...detail,
           ...(hidden ? [theme.fg("muted", `${hidden} unavailable · kept enrolled`)] : []),

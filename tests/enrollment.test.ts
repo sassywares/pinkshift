@@ -80,6 +80,20 @@ test("one configured-provider checklist toggles in place and Enter saves the che
   expect(JSON.parse(f.read())).toEqual({ providers: ["alpha", "beta"] });
 });
 
+test("the checklist explains Auto and unchecked provider routes even at narrow widths", async () => {
+  const dialog = fixture(["alpha", "beta"], ["alpha"]).open();
+  for (const width of [80, 24]) {
+    const view = dialog.view(width);
+    expect(view).toContain("[ ] beta");
+    expect(view.replace(/\s+/g, " ")).toContain(
+      "These choices only affect Auto. You can still see and select Pinkshift routes for unchecked providers.",
+    );
+    for (const line of view.split("\n")) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+  }
+  dialog.press(esc);
+  await dialog.closed;
+});
+
 test("Space keeps the scrolled viewport and checked rows; Escape discards all edits", async () => {
   const f = fixture(Array.from({ length: 20 }, (_, i) => `team-${10 + i}-模型`), ["team-10-模型"]);
   const original = f.read();
