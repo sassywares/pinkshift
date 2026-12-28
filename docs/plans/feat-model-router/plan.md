@@ -191,5 +191,5 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | applied |
 | [R06](revisions/R06-route-footer.md) | 2026-12-28 | amend | P5 | Render actual general and provider routes in Usage | applied |
 | [R07](revisions/R07-subagent-routing.md) | 2026-12-28 | amend | P5 | Wire real subagent dispatch to Pinkshift | applied |
-| [R08](revisions/R08-compact-model-ids.md) | 2026-12-28 | amend | P1, P2 | Use compact matching picker IDs and names | open |
+| [R08](revisions/R08-compact-model-ids.md) | 2026-12-28 | amend | P1, P2 | Use compact matching picker IDs and names | applied |
 | [R09](revisions/R09-enrollment-copy.md) | 2026-12-28 | amend | P2 | Clarify general vs provider-scoped enrollment in the checklist | applied |

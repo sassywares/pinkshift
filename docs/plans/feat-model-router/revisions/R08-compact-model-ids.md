@@ -3,12 +3,12 @@ artifact: revision
 r: 8
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: [R04.1]
 depends_on: []
 phases: [P1, P2]
-commit: null
+commit: 41c0f9e0264fe5bfc0e008c87eeb5bc327c72f55
 ---
 
 # R08 — Remove duplicate names from the native model picker
@@ -60,3 +60,6 @@ commit: null
   - Answer: “yes, also luna won again” — confirmed compact identifiers and migration.
 
 ## Recorded
+
+- R08.1 applied: Replaced the picker rows with matching compact names and IDs, including pinkshift-auto and pinkshift-openai-codex, and verified native picker output. Existing active IDs survive late catalog collisions without changing scope. Reselect old IDs on upgrade. The footer and private child launch identities are unchanged. Manual QA remains pending.
+  - Superseded: **Done when:** The 272K → 1M → 272K fixture avoids a premature downshift and the no-fit behavior matches the confirmed policy. A physical selection is unaffected. Group Pinkshift models where Pi permits, with one Pinkshift general entry and one distinct Pinkshift <provider display name> per configured provider. Exclude unconfigured providers and preserve physical selections and collision safety. (R04)
