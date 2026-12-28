@@ -5,6 +5,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import pinkshift from "../src/index.ts";
 import {
   createAgentSession,
+  estimateTokens,
   DefaultResourceLoader,
   ModelRuntime,
   SessionManager,
@@ -22,7 +23,7 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function fixture(compaction: boolean, existingDir?: string) {
+async function fixture(compaction: boolean, existingDir?: string, keepRecentTokens?: number) {
   await mkdir(scratch, { recursive: true });
   const dir = existingDir ?? await mkdtemp(join(scratch, "pinkshift-sdk-"));
   if (!existingDir) cleanups.push(() => rm(dir, { recursive: true, force: true }));
@@ -30,11 +31,14 @@ async function fixture(compaction: boolean, existingDir?: string) {
   process.env.PI_CODING_AGENT_DIR = dir;
   cleanups.push(async () => { if (priorAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorAgentDir; });
   const settingsPath = join(dir, "settings.json");
-  const settings = JSON.stringify({ defaultProvider: provider, defaultModel: small, compaction: { enabled: compaction }, retry: { enabled: false } });
+  const settings = JSON.stringify({ defaultProvider: provider, defaultModel: small, compaction: { enabled: compaction, ...(keepRecentTokens === undefined ? {} : { keepRecentTokens }) }, retry: { enabled: false } });
   await writeFile(settingsPath, settings);
   const requests: string[] = [];
+  const payloads: any[] = [];
   let summaries = 0;
   let failNextRequest = false;
+  let callToolNext = false;
+  let toolExecutions = 0;
   const runtime = await ModelRuntime.create({
     authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false,
   });
@@ -43,11 +47,12 @@ async function fixture(compaction: boolean, existingDir?: string) {
     id, name: id, reasoning: false, input: ["text"] as ("text" | "image")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow, maxTokens: 8192,
   });
-  runtime.registerProvider(provider, {
+  const register = (includeLarge: boolean) => runtime.registerProvider(provider, {
     api: "openai-completions", baseUrl: "https://invalid.invalid", apiKey: "fixture-only",
-    models: [model(small, 272_000), model(large, 1_000_000)],
-    streamSimple(model) {
+    models: [model(small, 272_000), ...(includeLarge ? [model(large, 1_000_000)] : [])],
+    streamSimple(model, context) {
       requests.push(model.id);
+      payloads.push(context.messages);
       const stream = createAssistantMessageEventStream();
       const message = {
         role: "assistant" as const, content: [{ type: "text" as const, text: "fixture response" }],
@@ -60,6 +65,10 @@ async function fixture(compaction: boolean, existingDir?: string) {
         failNextRequest = false;
         const failure = { ...message, stopReason: "error" as const, errorMessage: "fixture summary failure" };
         stream.push({ type: "error", reason: "error", error: failure });
+      } else if (callToolNext) {
+        callToolNext = false;
+        const toolMessage = { ...message, content: [{ type: "toolCall" as const, id: "fixture-once", name: "fixture_counted", arguments: {} }], stopReason: "toolUse" as const };
+        stream.push({ type: "done", reason: "toolUse", message: toolMessage });
       } else {
         stream.push({ type: "done", reason: "stop", message });
       }
@@ -67,6 +76,7 @@ async function fixture(compaction: boolean, existingDir?: string) {
       return stream;
     },
   });
+  register(true);
   await runtime.getAvailable(provider);
   const physical = runtime.getModel(provider, small);
   if (!physical) throw new Error("fixture physical model was not registered");
@@ -74,7 +84,11 @@ async function fixture(compaction: boolean, existingDir?: string) {
   const loader = new DefaultResourceLoader({
     cwd: dir, agentDir: dir, settingsManager, additionalExtensionPaths: [extension],
     noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-    extensionFactories: [(pi) => { pi.on("session_before_compact", async () => { summaries++; }); }],
+    extensionFactories: [(pi) => {
+      pi.on("session_before_compact", async () => { summaries++; });
+      pi.registerTool({ name: "fixture_counted", label: "Counted fixture", description: "Counts executions", parameters: { type: "object", properties: {} } as never,
+        execute: async () => { toolExecutions++; return { content: [{ type: "text", text: "done" }], details: {} }; } });
+    }],
   });
   await loader.reload();
   expect(loader.getExtensions().errors).toEqual([]);
@@ -85,8 +99,10 @@ async function fixture(compaction: boolean, existingDir?: string) {
   });
   cleanups.push(async () => { session.dispose(); });
   await session.bindExtensions({});
-  return { dir, settingsPath, settings, runtime, history, session, requests,
-    failNextRequest() { failNextRequest = true; }, get summaries() { return summaries; } };
+  return { dir, settingsPath, settings, runtime, history, session, requests, payloads,
+    removeLarge() { runtime.unregisterProvider(provider); register(false); },
+    failNextRequest() { failNextRequest = true; }, callToolNext() { callToolNext = true; },
+    get toolExecutions() { return toolExecutions; }, get summaries() { return summaries; } };
 }
 
 function autoModel(runtime: ModelRuntime) {
@@ -227,6 +243,88 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const last = f.session.messages.at(-1);
     expect(last?.role).toBe("assistant");
     expect(last && "errorMessage" in last ? last.errorMessage : "").toContain("no authenticated");
+  });
+
+  for (const mode of ["short", "long", "failed", "disabled"] as const) test(`450K target loss requires deliberate recovery: ${mode}`, async () => {
+    const f = await fixture(mode !== "disabled", undefined, mode === "long" ? 300_000 : 1_000);
+    await f.session.setModel(autoModel(f.runtime));
+    // Multiple turns let Pi compact older entries while optionally retaining a large tail.
+    for (let i = 0; i < 3; i++) await f.session.prompt(`${i}:` + "x".repeat(600_000));
+    expect(f.requests).toEqual([large, large, large]);
+    expect(f.payloads.at(-1).reduce((sum: number, message: any) => sum + estimateTokens(message), 0)).toBeGreaterThan(400_000);
+    expect(f.summaries).toBe(0);
+    f.removeLarge();
+    const before = f.requests.length;
+    await f.session.prompt("failed action");
+    expect(f.requests.length).toBe(before);
+    expect(f.summaries).toBe(0);
+    expect((f.session.messages.at(-1) as any).errorMessage).toContain("/compact");
+    if (mode === "disabled") {
+      await f.session.prompt("deliberate retry without compaction");
+      expect(f.requests.length).toBe(before);
+      expect(f.summaries).toBe(0);
+      expect((f.session.messages.at(-1) as any).errorMessage).toContain("no authenticated");
+      return;
+    }
+    // The explicitly selected physical model supplies the fake summary path.
+    await f.session.setModel(f.runtime.getModel(provider, small)!);
+    if (mode === "failed") f.failNextRequest();
+    if (mode === "failed") await expect(f.session.compact()).rejects.toThrow("fixture summary failure");
+    else await f.session.compact();
+    expect(f.summaries).toBe(1);
+    expect(f.requests.length).toBe(before + 1); // summary only, never the failed action
+    await f.session.setModel(autoModel(f.runtime));
+    if (mode === "short") {
+      await mkdir(join(f.dir, ".pi"), { recursive: true });
+      await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [] }));
+      await f.session.prompt("retry with revoked permission");
+      expect(f.requests.length).toBe(before + 1);
+      expect((f.session.messages.at(-1) as any).errorMessage).toContain("prohibited");
+      await rm(join(f.dir, ".pi", "pinkshift.json"));
+    }
+    await f.session.prompt("deliberate retry");
+    if (mode === "short") {
+      expect(f.requests.length).toBe(before + 2);
+      expect(f.requests.at(-1)).toBe(small);
+      const input = f.payloads.at(-1).reduce((sum: number, message: any) => sum + estimateTokens(message), 0);
+      expect(input + Math.max(16384, 8192, Math.ceil(input * 0.2))).toBeLessThan(272_000);
+    } else {
+      expect(f.requests.length).toBe(before + 1);
+      expect((f.session.messages.at(-1) as any).errorMessage).toContain("no authenticated");
+      const input = f.session.messages.reduce((sum, message) => sum + estimateTokens(message), 0);
+      expect(input + Math.max(16384, 8192, Math.ceil(input * 0.2))).toBeGreaterThanOrEqual(272_000);
+    }
+    expect(f.summaries).toBe(1);
+  });
+
+  test("explicit recovery does not replay a completed SDK tool", async () => {
+    const f = await fixture(true, undefined, 1_000);
+    await f.session.setModel(autoModel(f.runtime));
+    f.callToolNext();
+    await f.session.prompt("execute the fixture tool");
+    expect(f.toolExecutions).toBe(1);
+    expect(f.session.messages.some((message) => message.role === "toolResult" && message.toolCallId === "fixture-once")).toBe(true);
+    expect(f.requests).toEqual([large, large]);
+    for (let i = 0; i < 3; i++) await f.session.prompt(`${i}:` + "x".repeat(600_000));
+    expect(f.payloads.at(-1).reduce((sum: number, message: any) => sum + estimateTokens(message), 0)).toBeGreaterThan(400_000);
+    f.removeLarge();
+    const before = f.requests.length;
+    await f.session.prompt("failed action");
+    expect(f.requests.length).toBe(before);
+    expect((f.session.messages.at(-1) as any).errorMessage).toContain("/compact");
+    expect(f.toolExecutions).toBe(1);
+    expect(f.summaries).toBe(0);
+    await f.session.setModel(f.runtime.getModel(provider, small)!);
+    await f.session.compact();
+    expect(f.requests.length).toBe(before + 1);
+    expect(f.summaries).toBe(1);
+    expect(f.toolExecutions).toBe(1);
+    await f.session.setModel(autoModel(f.runtime));
+    await f.session.prompt("deliberate retry");
+    expect(f.requests.length).toBe(before + 2);
+    expect(f.requests.at(-1)).toBe(small);
+    expect(f.toolExecutions).toBe(1);
+    expect(f.summaries).toBe(1);
   });
 
   test("failed manual summary preserves history and does not resume the request", async () => {

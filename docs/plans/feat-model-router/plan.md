@@ -45,7 +45,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 - D17: Continue planning and building in the independent `sassywares/pinkshift` repository (user confirmed). Keep the Sassywares brand handoff separate from the router. The existing `sassy-pi-extensions` repository remains a reference, not the implementation destination.
 
-- D18: Controlled no-fit recovery (user selected C). If no suitable permitted model can continue without compaction, attempt at most one safe compaction for that request, only when enabled and permitted. Re-evaluate eligible destinations and remaining input plus working headroom after the attempt, before dispatch. If recovery is unavailable, fails, or still cannot establish a safe fit, stop with an actionable explanation. Never retry compaction in a loop or dispatch on the assumption that a summary will fit.
+- D18: Explicit no-fit recovery (R01, user confirmed A). If no suitable permitted model fits, stop with an actionable explanation. Pinkshift initiates no summary and sends no oversized request. The user may explicitly compact when available and deliberately retry. Re-evaluate permissions, capabilities, input and working headroom on the rebuilt request. Never automatically replay a turn or completed tool action. Preserve ordinary Pi compaction and user controls. Defer transparent automatic no-fit recovery until public APIs support it.
 
 - D19: Pinkshift owns `pinkshift/config.json` and `pinkshift/learning.db` under Pi’s resolved agent directory (default `~/.pi/agent/`). `/pinkshift` manages global enrollment interactively; users may also edit the JSON. Optional `.pi/pinkshift.json` restricts the project. Both configs use a `providers` array. General Auto intersects enrollment with project restrictions; provider-specific Auto needs no enrollment but respects project restrictions. Do not depend on `.sassywares/config.yaml` or write Pi’s `settings.json` (user confirmed).
 
@@ -139,7 +139,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
 | P3-Q1 | Replay the long- and short-tail fixtures plus a failed summary. Inspect the selected physical model and the dispatched payload estimate after each event. Check that manual compaction is still available. | Manual | Pending | |
-| P3-Q2 | Remove the large target from ordinary dispatch after 450K tokens. With a permitted summary path, verify at most one compaction and dispatch only after a fresh fit check. With an oversized retained message, failed summary, or disabled compaction, verify an actionable stop and no unsafe dispatch. Disabled compaction must make zero summary requests. | Manual | Pending | |
+| P3-Q2 | Remove the large target at 450K. Verify an actionable stop with zero automatic summaries or dispatches. Explicit compaction alone must not resume the request. Verify a deliberate retry dispatches only on fresh fit, and failed, disabled or insufficient recovery never results in unsafe dispatch. Verify zero summary requests in the disabled no-fit case. | Manual | Pending | |
 
 ### P4 — Classify selectively and learn locally
 
@@ -181,3 +181,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 | P5-Q2 | With a compatible usage footer, route a fake reasoning request through Auto. Verify `auto (provider/model) • high` appears once with the actual physical route and no routine notification. Check that `/pinkshift` explains the decision on demand and manual selection restores the standard model label. | Manual | Pending | |
 
 ## Revisions
+
+| R | Date | Class | Target | Summary | Status |
+|---|---|---|---|---|---|
+| [R01](revisions/R01-explicit-recovery.md) | 2026-12-28 | amend | P3 | Stop safely and require explicit compaction and retry on no-fit | open |

@@ -133,7 +133,7 @@ export default function pinkshift(pi: ExtensionAPI) {
             model.contextWindow > 0 && model.maxTokens > 0 &&
             input + Math.max(16384, model.maxTokens, Math.ceil(input * 0.2)) < model.contextWindow);
           if (!candidates.length) {
-            throw new Error(`Pinkshift: no authenticated ${provider} model safely fits this request. Compact manually or select a suitable model or provider.`);
+            throw new Error(`Pinkshift: no authenticated ${provider} model safely fits this request. If a permitted summary model is available, explicitly run Pi /compact, then deliberately retry; compaction alone will not resume this request. Otherwise select a suitable model or provider.`);
           }
           const sticky = request.reason === "retry" ? request.failed : request.previous;
           let previous = sticky && candidates.find((model) => model.id === sticky.model.id && model.provider === sticky.model.provider);
