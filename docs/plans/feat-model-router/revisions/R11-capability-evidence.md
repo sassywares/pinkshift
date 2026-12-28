@@ -3,12 +3,12 @@ artifact: revision
 r: 11
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P4]
-commit: null
+commit: 4e4dbc54896e372c55bc63a309e4926148aba047
 ---
 
 # R11 — Differentiate models on complex tasks
@@ -48,3 +48,6 @@ The user approved the two interface changes separately and requested the routing
   - Answer: “Confirmed” — approved R11 as described. R12 remains a separate decision.
 
 ## Recorded
+
+- R11.1 applied: fresh ranking distinguishes the greeting (Luna) from the complex payment-race investigation (Astra) in the disposable Codex fixture. It combines task-specific evidence and validated local outcomes before economics. Pi 1.11 does not expose remaining subscription capacity.
+- R11.2 applied: D23 and P4 now cover curated evidence, quiet best-available fallback and verified, nonblocking, activity-driven catalog refresh with persistent last-good cache. Offline transport tests passed; live delivery requires publication. No prior decision was removed. Manual QA pending.
