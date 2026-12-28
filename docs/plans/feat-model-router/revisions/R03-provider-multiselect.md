@@ -3,12 +3,12 @@ artifact: revision
 r: 3
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: 1dd18e0e104b681b15737bf5fad51f25f8d9a038
 ---
 
 # R03 — Select configured providers in one persistent list
@@ -48,3 +48,5 @@ commit: null
   - Answer: “yes to all” — confirmed. Use a single checklist of configured providers; Space toggles, Enter saves once with “You’re all set. Let’s get to work.” and Esc cancels.
 
 ## Recorded
+
+- R03.1 applied: The configured-provider checklist preserves position and disconnected enrollments; Space toggles, Enter saves and Esc cancels. Truncated focused IDs wrap. Manual QA remains pending.
