@@ -2,7 +2,7 @@
 type: feat
 status: active
 created: 2026-12-28
-updated: 2026-12-28
+updated: 2026-12-29
 ---
 
 # Model router and adaptive compaction
@@ -77,11 +77,11 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 | Phase | Goal | Status |
 |-------|------|--------|
-| P1 | Route safely under provider-specific Auto | In progress |
-| P2 | Enroll providers for general Auto | In progress |
-| P3 | Recover without losing context | In progress |
-| P4 | Classify selectively and learn locally | In progress |
-| P5 | Coordinate delegated work | In progress |
+| P1 | Route safely under provider-specific Auto | Done |
+| P2 | Enroll providers for general Auto | Done |
+| P3 | Recover without losing context | Done |
+| P4 | Classify selectively and learn locally | Done |
+| P5 | Coordinate delegated work | Done |
 
 ## Phases
 
@@ -102,8 +102,8 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
-| P1-Q1 | In the documented fake catalog select provider Auto and replay the 450K case. Confirm the 1M model stays selected for dispatch, no summary occurs and no request reaches the smaller provider target. Repeat with compaction disabled. | Manual | Pending | |
-| P1-Q2 | Start with a physical model selected. Install and reload Pinkshift in the disposable setup. Verify Auto appears as a choice without a prompt, altered settings, enrollment or extra inference. The physical model must still answer until Auto is selected. | Manual | Pending | |
+| P1-Q1 | In the documented fake catalog select provider Auto and replay the 450K case. Confirm the 1M model stays selected for dispatch, no summary occurs and no request reaches the smaller provider target. Repeat with compaction disabled. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
+| P1-Q2 | Start with a physical model selected. Install and reload Pinkshift in the disposable setup. Verify Auto appears as a choice without a prompt, altered settings, enrollment or extra inference. The physical model must still answer until Auto is selected. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
 
 ### P2 — Enroll providers for general Auto
 
@@ -122,8 +122,8 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
-| P2-Q1 | With two fake providers enrolled, restrict the project to one. Confirm general Auto and provider Auto cannot use the excluded one; add a third provider to the project and confirm it is not enrolled. | Manual | Pending | |
-| P2-Q2 | In a disposable Pi agent directory with no Sassywares config, use `/pinkshift` to enroll a fake provider, restart and confirm the enrollment persists. Cancel a second edit and check that neither enrollment nor Pi settings changed. | Manual | Pending | |
+| P2-Q1 | With two fake providers enrolled, restrict the project to one. Confirm general Auto and provider Auto cannot use the excluded one; add a third provider to the project and confirm it is not enrolled. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
+| P2-Q2 | In a disposable Pi agent directory with no Sassywares config, use `/pinkshift` to enroll a fake provider, restart and confirm the enrollment persists. Cancel a second edit and check that neither enrollment nor Pi settings changed. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
 
 ### P3 — Recover without losing context
 
@@ -142,8 +142,8 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
-| P3-Q1 | Replay the long- and short-tail fixtures plus a failed summary. Inspect the selected physical model and the dispatched payload estimate after each event. Check that manual compaction is still available. | Manual | Pending | |
-| P3-Q2 | Remove the large target at 450K. Verify an actionable stop with zero automatic summaries or dispatches. Explicit compaction alone must not resume the request. Verify a deliberate retry dispatches only on fresh fit, and failed, disabled or insufficient recovery never results in unsafe dispatch. Verify zero summary requests in the disabled no-fit case. | Manual | Pending | |
+| P3-Q1 | Replay the long- and short-tail fixtures plus a failed summary. Inspect the selected physical model and the dispatched payload estimate after each event. Check that manual compaction is still available. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
+| P3-Q2 | Remove the large target at 450K. Verify an actionable stop with zero automatic summaries or dispatches. Explicit compaction alone must not resume the request. Verify a deliberate retry dispatches only on fresh fit, and failed, disabled or insufficient recovery never results in unsafe dispatch. Verify zero summary requests in the disabled no-fit case. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
 
 ### P4 — Classify selectively and learn locally
 
@@ -162,7 +162,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
-| P4-Q1 | Use the fake classifier in normal, failed and exhausted-budget modes. Compare repeated follow-ups to a new task, then repeat with the large synthetic history. Check the reported inference and storage totals. | Manual | Pending | |
+| P4-Q1 | Use the fake classifier in normal, failed and exhausted-budget modes. Compare repeated follow-ups to a new task, then repeat with the large synthetic history. Check the reported inference and storage totals. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
 
 ### P5 — Coordinate delegated work
 
@@ -181,8 +181,8 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
-| P5-Q1 | Dispatch twenty synthetic children with a shared limit and an excluded pinned provider. Confirm the aggregate stays within the limit and the conflicting child never dispatches. | Manual | Pending | |
-| P5-Q2 | Use the Usage footer with fake reasoning routes. Verify `pinkshift (openai-codex/gpt-6.3-astra) • high` for general and `pinkshift/deepseek (deepseek-flash) • medium` for scoped, once each without a routine notification. Check `/pinkshift explain` and verify manual selection restores the standard label. | Manual | Pending | |
+| P5-Q1 | Dispatch twenty synthetic children with a shared limit and an excluded pinned provider. Confirm the aggregate stays within the limit and the conflicting child never dispatches. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
+| P5-Q2 | Use the Usage footer with fake reasoning routes. Verify `pinkshift (openai-codex/gpt-6.3-astra) • high` for general and `pinkshift/deepseek (deepseek-flash) • medium` for scoped, once each without a routine notification. Check `/pinkshift explain` and verify manual selection restores the standard label. | Manual | Done | User confirmed: “all checks passed” (2026-12-29). |
 
 ## Revisions
 
