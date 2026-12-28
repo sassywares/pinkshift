@@ -12,7 +12,7 @@ test("local fallback, reuse, bounded calls and aggregate storage", async () => {
     const classify = async () => { calls++; return "complex" as const; };
     expect(await router.assess("Consider this task with several possible approaches", classify, 0.001)).toBe("complex");
     expect(await router.assess("Consider this task with several possible approaches", classify, 0.001)).toBe("complex");
-    expect(await router.assess("also do another thing", classify, 0.001)).toBe("complex");
+    expect(await router.assess("also do another thing", classify, 0.001)).toBe("simple");
     for (let i = 0; i < CAPS.calls + 2; i++) await router.assess(`Consider another task with various approaches number ${i}`, classify, 0.001);
     expect(calls).toBe(CAPS.calls);
     expect(counters.exhausted).toBeGreaterThan(0);
@@ -78,7 +78,7 @@ test("late reported usage is retained after the waiting deadline", async () => {
   expect(await router.assess("Consider a classifier response arriving after the deadline", async () => {
     redispatched = true; return "complex";
   })).toBe("ambiguous");
-  expect(await router.assess("also consider a follow-up")).toBe("ambiguous");
+  expect(await router.assess("also consider a follow-up")).toBe("simple");
   expect(redispatched).toBe(false);
 });
 
@@ -106,12 +106,17 @@ test("observation reports persistence failures", async () => {
   expect(await router.observe("provider/model", "simple", "validated-good")).toBe(false);
 });
 
-test("cached assessments become the latest assessment for follow-ups", async () => {
+test("routed assessments are scoped and reassess changes behind follow-up prefixes", async () => {
   const router = new RouterLearning("/unused", "/synthetic");
-  expect(await router.assess("hello")).toBe("simple");
-  expect(await router.assess("implement a feature")).toBe("complex");
-  expect(await router.assess("hello")).toBe("simple");
-  expect(await router.assess("also another thing")).toBe("simple");
+  const assess = (text: string) => router.assess(text, undefined, undefined, "branch-A");
+  expect(await assess("hello")).toBe("simple");
+  expect(await assess("also investigate a race")).toBe("complex");
+  expect(await assess("now summarize that")).toBe("simple");
+  expect(await assess("then implement it")).toBe("complex");
+  expect(router.recalled("then implement it", "branch-B")).toBeUndefined();
+  expect(router.recalled("then implement it", "branch-A")).toBe("complex");
+  for (let i = 0; i < CAPS.cache; i++) await assess(`hello ${i}`);
+  expect(router.recalled("then implement it", "branch-A")).toBeUndefined();
 });
 
 test("classifier failures fall back locally and a new task can classify", async () => {

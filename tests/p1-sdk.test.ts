@@ -43,10 +43,12 @@ async function scratchDir(existingDir?: string) {
   return dir;
 }
 
-async function fixture(compaction: boolean, existingDir?: string, keepRecentTokens?: number) {
+async function fixture(compaction: boolean, existingDir?: string, keepRecentTokens?: number, codex?: any[]) {
   const dir = await scratchDir(existingDir);
+  const fixtureProvider = codex ? "openai-codex" : provider;
+  const initialModel = codex ? "gpt-6-luna" : small;
   const settingsPath = join(dir, "settings.json");
-  const settings = JSON.stringify({ defaultProvider: provider, defaultModel: small, compaction: { enabled: compaction, ...(keepRecentTokens === undefined ? {} : { keepRecentTokens }) }, retry: { enabled: false } });
+  const settings = JSON.stringify({ defaultProvider: fixtureProvider, defaultModel: initialModel, compaction: { enabled: compaction, ...(keepRecentTokens === undefined ? {} : { keepRecentTokens }) }, retry: { enabled: false } });
   await writeFile(settingsPath, settings);
   const requests: string[] = [];
   const payloads: any[] = [];
@@ -54,6 +56,8 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
   let failNextRequest = false;
   let callToolNext = false;
   let toolExecutions = 0;
+  let steerDuringTool: string | undefined;
+  let custom: string | undefined;
   const runtime = await ModelRuntime.create({
     authPath: join(dir, "auth.json"), modelsPath: null, refreshOnCreate: false, allowModelNetwork: false,
   });
@@ -62,9 +66,10 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
     id, name: id, reasoning: false, input: ["text"] as ("text" | "image")[],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow, maxTokens: 8192,
   });
-  const register = (includeLarge: boolean) => runtime.registerProvider(provider, {
+  const register = (includeLarge: boolean) => runtime.registerProvider(fixtureProvider, {
     api: "openai-completions", baseUrl: "https://invalid.invalid", apiKey: "fixture-only",
-    models: [model(small, 272_000), ...(includeLarge ? [model(large, 1_000_000)] : [])],
+    models: codex?.map(({ id, contextWindow, cost, maxTokens }) => ({ ...model(id, contextWindow), cost, maxTokens })) ??
+      [model(small, 272_000), ...(includeLarge ? [model(large, 1_000_000)] : [])],
     streamSimple(model, context) {
       requests.push(model.id);
       payloads.push(context.messages);
@@ -92,8 +97,8 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
     },
   });
   register(true);
-  await runtime.getAvailable(provider);
-  const physical = runtime.getModel(provider, small);
+  await runtime.getAvailable(fixtureProvider);
+  const physical = runtime.getModel(fixtureProvider, initialModel);
   if (!physical) throw new Error("fixture physical model was not registered");
   const settingsManager = SettingsManager.create(dir, dir);
   const loader = new DefaultResourceLoader({
@@ -101,8 +106,13 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
     noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
     extensionFactories: [(pi) => {
       pi.on("session_before_compact", async () => { summaries++; });
+      pi.on("before_agent_start", () => custom ? { message: { customType: "fixture", content: custom, display: false } } : undefined);
       pi.registerTool({ name: "fixture_counted", label: "Counted fixture", description: "Counts executions", parameters: { type: "object", properties: {} } as never,
-        execute: async () => { toolExecutions++; return { content: [{ type: "text", text: "done" }], details: {} }; } });
+        execute: async () => {
+          toolExecutions++;
+          if (steerDuringTool) await session.steer(steerDuringTool);
+          return { content: [{ type: "text", text: "done" }], details: {} };
+        } });
     }],
   });
   await loader.reload();
@@ -115,8 +125,10 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
   cleanups.push(async () => { session.dispose(); });
   await session.bindExtensions({});
   return { dir, settingsPath, settings, runtime, history, session, requests, payloads,
-    removeLarge() { runtime.unregisterProvider(provider); register(false); },
-    failNextRequest() { failNextRequest = true; }, callToolNext() { callToolNext = true; },
+    removeLarge() { runtime.unregisterProvider(fixtureProvider); register(false); },
+    failNextRequest() { failNextRequest = true; },
+    callToolNext(steer?: string) { callToolNext = true; steerDuringTool = steer; },
+    appendContext(text: string) { custom = text; },
     get toolExecutions() { return toolExecutions; }, get summaries() { return summaries; } };
 }
 
@@ -126,11 +138,73 @@ function autoModel(runtime: ModelRuntime) {
   return auto!;
 }
 
-test("fresh public Auto routes distinguish all 11 Pi Codex entries, explain quietly, and keep affinity", async () => {
-  const dir = await scratchDir();
-  // Pi's shipped data only: no credentials, provider initialization, or model requests.
+const race = "Investigate a race in a multi-process job queue. A worker can crash after a payment succeeds but before acknowledgement. Design a recovery protocol that prevents duplicate charges, give a counterexample to a naive solution, and specify a deterministic concurrency test. Do not modify any files.";
+
+async function codexModels() {
   const file = resolve(import.meta.dir, "../node_modules/@earendil-works/pi-ai/dist/providers/data/openai-codex.json");
-  const installed = Object.values(JSON.parse(await readFile(file, "utf8"))["openai-codex-responses"]) as any[];
+  return Object.values(JSON.parse(await readFile(file, "utf8"))["openai-codex-responses"]) as any[];
+}
+
+test("Pi session supplies user reason and physical predecessor: immediate remedy, then retain on a brief dip", async () => {
+  // Use installed IDs and prices but the same offline fixture stream for every response.
+  const f = await fixture(true, undefined, undefined, await codexModels());
+  const auto = f.runtime.getModel("pinkshift", "pinkshift-openai-codex")!;
+  await f.session.setModel(auto);
+  for (const prompt of ["Hello!", race, "Summarize that"]) await f.session.prompt(prompt);
+  expect(f.requests).toEqual(["gpt-6-luna", "gpt-6.3-astra", "gpt-6.3-astra"]);
+  expect(f.summaries).toBe(0);
+});
+
+test("SDK steering after a tool result stays bound until the response completes", async () => {
+  const f = await fixture(true, undefined, undefined, await codexModels());
+  await f.session.setModel(f.runtime.getModel("pinkshift", "pinkshift-openai-codex")!);
+  f.callToolNext(race);
+  await f.session.prompt("Hello!");
+  expect(f.toolExecutions).toBe(1);
+  expect(f.payloads[1].slice(-2).map((m: any) => m.role)).toEqual(["toolResult", "user"]);
+  expect(f.payloads[1].at(-1).content[0].text).toBe(race);
+  expect(f.requests).toEqual(["gpt-6-luna", "gpt-6-luna"]);
+  await f.session.prompt(race);
+  expect(f.requests.at(-1)).toBe("gpt-6.3-astra");
+  expect(f.summaries).toBe(0);
+});
+
+test("SDK appended extension context reaches the model but never the classifier or workload votes", async () => {
+  const f = await fixture(true, undefined, undefined, await codexModels());
+  await f.session.setModel(f.runtime.getModel("pinkshift", "pinkshift-openai-codex")!);
+  const payloads: unknown[] = [];
+  Object.assign(f.runtime, {
+    getAvailableOfType: async () => [{ provider: "openai-codex", cost: { input: 0, output: 0 } }],
+    classify: async (_: unknown, payload: any) => {
+      payloads.push(payload.state);
+      return { stopReason: "stop", answers: { difficulty: { type: "choice", choice: "simple" } } };
+    },
+  });
+  const sentinel = "PRIVATE EXTENSION SENTINEL: additional background context";
+  const brief = "Consider several alternative approaches to this task";
+  f.appendContext(sentinel);
+  for (const prompt of ["Hello!", brief, "Investigate the import bug", "Now debug the API parser"]) await f.session.prompt(prompt);
+  expect(f.payloads.map(messages => messages.at(-1).content[0].text)).toEqual(Array(4).fill(sentinel));
+  expect(payloads).toEqual([{ task: brief }]);
+  expect(f.requests).toEqual(["gpt-6-luna", "gpt-6-luna", "gpt-6-luna", "gpt-6.3-astra"]);
+  expect(f.summaries).toBe(0);
+});
+
+test("Pi session switches for sustained changes, not generic spikes or brief follow-ups", async () => {
+  const f = await fixture(true, undefined, undefined, await codexModels());
+  await f.session.setModel(f.runtime.getModel("pinkshift", "pinkshift-openai-codex")!);
+  for (const prompt of ["Hello!", "This is complex", "Format the title", "Investigate a bug in the import function",
+    "Now debug the API response parser", "Summarize that", "Format these labels", "Also rename the heading"]) {
+    await f.session.prompt(prompt);
+  }
+  const luna = "gpt-6-luna", astra = "gpt-6.3-astra";
+  expect(f.requests).toEqual([luna, luna, luna, luna, astra, astra, astra, luna]);
+  expect(f.summaries).toBe(0);
+});
+
+test("public Auto routes distinguish all 11 Pi Codex entries and explain affinity quietly", async () => {
+  const dir = await scratchDir();
+  const installed = await codexModels();
   expect(installed).toHaveLength(11);
   let models = installed;
   const registry = { getAll: () => models, getAvailable: () => models, hasConfiguredAuth: () => true };
@@ -143,9 +217,10 @@ test("fresh public Auto routes distinguish all 11 Pi Codex entries, explain quie
   } as never);
   const ctx = { cwd: dir, modelRegistry: registry, ui: { notify: (s: string) => notices.push(s) } };
   await handlers.get("session_start")!({}, ctx);
-  const run = (text: string, previous?: unknown) => route({ reason: "user", previous, thinkingLevel: "high",
-    messages: [{ role: "user", content: [{ type: "text", text }], timestamp: 0 }] }, ctx);
-  const race = "Investigate a race in a multi-process job queue. A worker can crash after a payment succeeds but before acknowledgement. Design a recovery protocol that prevents duplicate charges, give a counterexample to a naive solution, and specify a deterministic concurrency test.";
+  const run = (text: string, previous?: unknown) => {
+    const messages = [{ role: "user", content: [{ type: "text", text }], timestamp: 0 }];
+    return route({ reason: "user", previous, thinkingLevel: "high", messages }, projectedContext(ctx, messages));
+  };
   const greeting = await run("Hello!");
   expect(greeting.model.id).toBe("gpt-6-luna");
   expect((await run(race)).model.id).toBe("gpt-6.3-astra");
@@ -155,10 +230,20 @@ test("fresh public Auto routes distinguish all 11 Pi Codex entries, explain quie
   expect(notices[0]).toContain("remaining subscription capacity unknown");
   expect(notices[0]).toContain("Terminal-Bench 4.1 67.3%");
   expect(notices.pop()).not.toContain("payment");
+  const demanding = await run("Now " + race, greeting);
+  expect(demanding.model.id).toBe("gpt-6.3-astra");
+  await command("explain", ctx);
+  expect(notices.pop()).toContain("switched from openai-codex/gpt-6-luna: specific failure");
+  expect((await run("Summarize that", demanding)).model).toBe(demanding.model);
+  await command("explain", ctx);
+  expect(notices.pop()).toContain("stayed: lighter work not sustained");
+  expect((await run("This is complex", greeting)).model).toBe(greeting.model);
+  await command("explain", ctx);
+  expect(notices.pop()).toContain("insufficient evidence of sustained demanding work");
+  models = installed.filter(model => ["gpt-6-luna", "gpt-6.2-sol"].includes(model.id));
   expect((await run(race, greeting)).model).toBe(greeting.model);
   await command("explain", ctx);
-  expect(notices.pop()).toContain("continuity");
-  models = installed.filter(model => ["gpt-6-luna", "gpt-6.2-sol"].includes(model.id));
+  expect(notices.pop()).toContain("no eligible proven quality match");
   expect((await run(race)).model.id).toBe("gpt-6.2-sol");
   expect(notices).toEqual([]);
   await command("explain", ctx);
@@ -175,6 +260,10 @@ test("fresh public Auto routes distinguish all 11 Pi Codex entries, explain quie
   expect((await run("Hello!")).model.id).toBe("gpt-6-luna");
   await handlers.get("session_shutdown")!({}, ctx);
 });
+
+function projectedContext(ctx: object, messages: unknown[]) {
+  return { ...ctx, sessionManager: { buildSessionProjection: () => ({ messages }) } };
+}
 
 describe("F6 route classifier integration", () => {
   test("classifier errors and timeouts fall back without blocking a new task", async () => {
@@ -194,7 +283,10 @@ describe("F6 route classifier integration", () => {
         return { stopReason: "stop", answers: { difficulty: { type: "choice", choice: "simple" } } };
       } };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const run = (suffix: string) => route({ messages: [{ role: "user", content: [{ type: "text", text: `Consider several alternative approaches for task ${suffix}` }] }], thinkingLevel: "off", reason: "direct" }, { cwd: f.dir, modelRegistry: registry });
+    const run = (suffix: string) => {
+      const messages = [{ role: "user", content: [{ type: "text", text: `Consider several alternative approaches for task ${suffix}` }] }];
+      return route({ messages, thinkingLevel: "off", reason: "user" }, projectedContext({ cwd: f.dir, modelRegistry: registry }, messages));
+    };
     const failures = counters.failures;
     expect((await run("alpha")).model.id).toBe(small);
     expect((await run("beta")).model.id).toBe(small);
@@ -220,13 +312,23 @@ describe("F6 route classifier integration", () => {
       getAvailableOfType: async () => available,
       classify: async (_model: any, payload: any) => { payloads.push(payload); return { stopReason: "stop", answers: { difficulty: { type: "choice", choice: "complex" } }, usage: { cost: { total: 0.0002 } } }; } };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    const run = (text: string, history: any[] = [], cwd = f.dir) => route({ messages: [...history, { role: "user", content: [{ type: "text", text }] }], thinkingLevel: "off", reason: "direct" }, { cwd, modelRegistry: registry });
+    const run = (text: string, history: any[] = [], cwd = f.dir) => {
+      const messages = [...history, { role: "user", content: [{ type: "text", text }] }];
+      return route({ messages, thinkingLevel: "off", reason: "user" }, projectedContext({ cwd, modelRegistry: registry }, messages));
+    };
     const before = { calls: counters.calls, reported: counters.reportedDollars, writes: counters.storageWrites };
     await run("Consider several alternative approaches for this particular task zero", [], join(f.dir, "cold"));
     available = [{ ...classifier, provider: "excluded" }];
     await run("Consider several alternative approaches for this particular task one", [], join(f.dir, "excluded"));
     expect(payloads).toHaveLength(0);
     available = [classifier];
+    const untrusted = { role: "user", content: [{ type: "text", text: "PRIVATE EXTENSION SENTINEL: additional background context" }] };
+    const ctx = { cwd: f.dir, modelRegistry: registry };
+    const unavailable = { ...ctx, sessionManager: { buildSessionProjection() { throw new Error("unavailable"); } } };
+    for (const context of [ctx, unavailable, projectedContext(ctx, [{ ...untrusted }]), projectedContext(ctx, [{ role: "custom" }])]) {
+      await route({ reason: "user", messages: [untrusted], thinkingLevel: "off" }, context);
+    }
+    expect(payloads).toHaveLength(0);
     const text = "Consider several alternative approaches for this particular task two";
     await run(text);
     await run("also consider another detail");
@@ -535,6 +637,8 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     expect((await route(request, ctx)).model.id).toBe(small);
     models = [largeModel];
     await expect(route(request, ctx)).rejects.toThrow("tool continuation");
+    await expect(route({ ...request, reason: "user", messages: [toolResult, { role: "user", content: race }] }, ctx))
+      .rejects.toThrow("tool continuation");
     models = [smallModel, largeModel];
     const longTail = { ...request, messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(1_800_000) }] }, toolResult] };
     await expect(route(longTail, ctx)).rejects.toThrow("tool continuation");
@@ -688,6 +792,10 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const request = { messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], thinkingLevel: "off" };
     const ctx = { cwd: f.dir, modelRegistry: registry };
     expect((await route!(request, ctx)).model.id).toBe(small);
+    const image = [{ type: "image", data: "AA==", mimeType: "image/png" }];
+    const projected = projectedContext(ctx, [...request.messages, { role: "custom", content: image }]);
+    await expect(route!({ ...request, reason: "user", messages: [...request.messages, { role: "user", content: image }] }, projected))
+      .rejects.toThrow("no authenticated");
     const configDir = join(f.dir, ".pi");
     await mkdir(configDir, { recursive: true });
     await writeFile(join(configDir, "pinkshift.json"), JSON.stringify({ providers: [] }));

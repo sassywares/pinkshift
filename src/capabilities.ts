@@ -18,6 +18,14 @@ export function assessTask(text: string, difficulty: Assessment, image: boolean)
   };
 }
 
+/** Corroborate a demanding coding label with both a concrete failure mode
+ * and a requested recovery/verification constraint in the bounded user brief. */
+export function specificDemand(task: Task, brief: string) {
+  if (task.domain !== "coding" || task.required !== "demanding") return false;
+  return /\b(?:race|deadlock|crash\w*|corrupt\w*|data loss|duplicate (?:charges?|payments?|writes?)|double[- ]spend\w*)\b/i.test(brief) &&
+    /\b(?:prevent\w*|guarantee\w*|deterministic (?:concurrency )?(?:test|repro\w*)|counterexample|reproduc\w*|rollback|recovery|invariant\w*|idempoten\w*)\b/i.test(brief);
+}
+
 export type Quality = "meets" | "partial" | "unknown" | "shortfall";
 export function capability(task: Task, profile: Profile | undefined, validated: number) {
   const supported = profile?.[task.domain] ?? null;

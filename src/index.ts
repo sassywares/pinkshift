@@ -12,6 +12,7 @@ import { createModelPicker, type Router } from "./models.js";
 import { CAPS, counters, RouterLearning, workloadLimits } from "./learning.js";
 import { assessTask, type TaskKey } from "./capabilities.js";
 import { explainRanking, rankCandidates } from "./ranking.js";
+import { includesImage, pendingTool, reserve, userAffinity, userText, userWorkload } from "./affinity.js";
 import { CatalogRefresh, type CatalogFetch } from "./catalog-refresh.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
@@ -284,8 +285,6 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
               target.provider !== pin.provider || target.id !== pin.model)) {
             throw new Error(`Pinkshift: delegated pin ${pin.provider}/${pin.model} is unavailable or outside provider scope`);
           }
-          const includesImage = (message: typeof request.messages[number]) =>
-            Array.isArray(message.content) && message.content.some((part) => part.type === "image");
           const hasImage = request.messages.some(includesImage);
           // Combine Pi's transcript estimate with the most recent measured usage; either can
           // exceed the other after model switches, compaction, or unusually token-dense text.
@@ -308,19 +307,15 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             (!hasImage || model.input.includes("image")) &&
             Number.isFinite(model.contextWindow) && Number.isFinite(model.maxTokens) &&
             model.contextWindow > 0 && model.maxTokens > 0 &&
-            input + Math.max(16384, model.maxTokens, Math.ceil(input * 0.2)) < model.contextWindow);
+            input + reserve(input, model.maxTokens) < model.contextWindow);
           if (!candidates.length) {
             if (pin) throw new Error(`Pinkshift: no authenticated match safely fits this request for delegated pin ${pin.provider}/${pin.model}. Check its credentials, input support and context window.`);
             throw new Error(`Pinkshift: no authenticated ${provider} model safely fits this request. If a permitted summary model is available, explicitly run Pi /compact, then deliberately retry; compaction alone will not resume this request. Otherwise select a suitable model or provider.`);
           }
           const sticky = request.reason === "retry" ? request.failed : request.previous;
           let previous = sticky && candidates.find((model) => model.id === sticky.model.id && model.provider === sticky.model.provider);
-          const toolTurn = (request.reason === "retry" || request.reason === "continuation") &&
-            request.messages.slice(request.messages.findLastIndex((message) => message.role === "user") + 1).some((message) =>
-              message.role === "toolResult" || (message.role === "assistant" &&
-                Array.isArray(message.content) && message.content.some((part) => part.type === "toolCall")));
-          // Tool-bearing continuations must remain on their original physical model.
-          if ((request.reason === "retry" || request.reason === "continuation") && toolTurn && !previous) {
+          const toolTurn = request.reason !== "direct" && pendingTool(request.messages);
+          if (toolTurn && !previous) {
             throw new Error("Pinkshift: the model for this tool continuation is unavailable or no longer fits. Check the provider or compact manually before trying again.");
           }
           if (request.reason === "retry") {
@@ -344,11 +339,12 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
           const snapshot = host.catalog();
           let learner = learners.get(routeCtx.cwd);
           if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd, true); learners.set(routeCtx.cwd, learner); }
-          const user = request.messages.findLast((message) => message.role === "user");
-          const text = typeof user?.content === "string" ? user.content : (user?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
+          const { transcript, user } = userWorkload(request, routeCtx.sessionManager);
+          const text = user ? userText(user) : "";
+          const assessmentScope = JSON.stringify([epoch, virtualProvider, virtualModel, scopedProviders, request.reason === "direct"]);
           // Bind the root pool to the first routed root prompt, even when local.
-          host.budget(text);
-          const assessment = await learner.assess(text, async (admit, report) => {
+          if (user) host.budget(text);
+          const assessment = !user ? "ambiguous" : await learner.assess(text, async (admit, report) => {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), CAPS.latencyMs);
             const release = host.hold();
@@ -401,18 +397,23 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
                 reconcileBudget(reservation, { calls: 1, costNanos: dollars === undefined ? Math.ceil(estimate * 1e9) : Math.ceil(dollars * 1e9), latencyMs: Date.now() - started });
               }
             } finally { clearTimeout(timer); release(); }
-          });
+          }, undefined, assessmentScope);
           const visualTask = !!user && includesImage(user);
           const task = assessTask(text, assessment, visualTask);
           const evidence = await learner.evidence(candidates.map((item) => `${item.provider}/${item.id}`), task.key);
-          // Retry health takes precedence over quality; retain eligible affinity as before.
-          const retained = request.reason === "direct" ? undefined : previous;
-          const healthy = !retained && request.reason === "retry"
+          // Retry health and continuation binding are independent of user affinity.
+          const healthy = !previous && request.reason === "retry"
             ? candidates.filter(item => !unhealthy.has(`${item.provider}/${item.id}`)) : [];
           const available = healthy.length ? healthy : candidates;
           // Pi 1.11 exposes no per-model subscription balance. Never infer it from rates or usage.
           const ranking = rankCandidates(available, task, snapshot, evidence, input);
-          const model = retained ?? ranking.best.model;
+          const decision = request.reason === "user" && previous && user && !toolTurn
+            ? userAffinity(ranking, previous, transcript, text, input, brief => learner.recalled(brief, assessmentScope))
+            : previous && request.reason !== "direct"
+              ? { model: previous, reason: `stayed for ${toolTurn ? "tool" : request.reason} continuity` }
+              : { model: ranking.best.model, reason: sticky && request.reason !== "direct"
+                ? "switched: previous route unavailable or unhealthy" : "fresh ranking" };
+          const { model } = decision;
           lastRoute = inRun ? { learner, model: `${model.provider}/${model.id}`, assessment: task.key } : undefined;
           const thinkingLevel = clampThinkingLevel(model, model === previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel);
           // A selection or session change during assessment supersedes this display.
@@ -423,10 +424,10 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             if (!scopedProviders.includes(item.provider)) reasons.push("outside provider scope");
             else if (!routeCtx.modelRegistry.hasConfiguredAuth(item)) reasons.push("no configured authentication");
             if (!item.input.includes("text") || (hasImage && !item.input.includes("image"))) reasons.push("input modality");
-            if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + Math.max(16384, item.maxTokens, Math.ceil(input * 0.2)) >= item.contextWindow) reasons.push("context fit");
+            if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + reserve(input, item.maxTokens) >= item.contextWindow) reasons.push("context fit");
             return `${item.provider}/${item.id} (${reasons.join(", ")})`;
           });
-          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${explainRanking(ranking, model, !!retained)}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${available.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
+          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${explainRanking(ranking, model, model === previous && request.reason !== "direct")}. Affinity: ${decision.reason}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${reserve(input, model.maxTokens)}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${available.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
           publish({ scope: general ? "general" : "provider", virtualProvider, virtualModel, provider: model.provider, model: model.id, thinkingLevel });
           return { model, thinkingLevel };
         },

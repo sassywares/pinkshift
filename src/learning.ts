@@ -16,9 +16,13 @@ export function workloadLimits(text: string) {
 export const counters = { assessments: 0, reused: 0, calls: 0, failures: 0, exhausted: 0, estimatedDollars: 0, reportedDollars: 0, storageWrites: 0, storageFailures: 0 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
+const assessmentKey = (text: string, scope = "") => hash(scope + "\0" + text);
+
+export const demandingAction = /\b(?:architect|refactor|debug|migrat|security|implement|investigate)\w*\b/i;
+export const routineAction = /\b(?:explain|summari[sz]e|rename|format|hello|what is)\b/i;
 export function localAssessment(text: string): Assessment {
-  if (/\b(?:architect|refactor|debug|migrat|security|complex|implement|investigate)\w*\b/i.test(text) || text.length > 1500) return "complex";
-  if (/\b(?:explain|summari[sz]e|rename|format|hello|what is)\b/i.test(text) || text.length < 35) return "simple";
+  if (demandingAction.test(text) || /\bcomplex\w*\b/i.test(text) || text.length > 1500) return "complex";
+  if (routineAction.test(text) || text.length < 35) return "simple";
   return "ambiguous";
 }
 
@@ -33,17 +37,29 @@ export async function openDatabase(path: string) {
 
 export class RouterLearning {
   private cache = new Map<string, Assessment>();
-  private last?: Assessment;
+  private standaloneLast?: Assessment;
   private calls = 0;
   private spent = 0;
   private db: any;
   private projectHash: string;
   constructor(private directory: string, project: string, private sharedBudget = false) { this.projectHash = hash(project); }
-  async assess(text: string, classify?: (admit: (estimate: number) => boolean, report: (dollars: number) => void) => Promise<Assessment | undefined>, estimate?: number): Promise<Assessment> {
-    const key = hash(text);
+  recalled(text: string, scope: string) {
+    return this.cache.get(assessmentKey(text, scope));
+  }
+  async assess(text: string, classify?: (admit: (estimate: number) => boolean, report: (dollars: number) => void) => Promise<Assessment | undefined>, estimate?: number, scope?: string): Promise<Assessment> {
+    const key = assessmentKey(text, scope);
     const cached = this.cache.get(key);
-    if (cached) { counters.reused++; this.last = cached; return cached; }
-    if (this.last && /^(?:and\b|also\b|now\b|then\b|continue\b|what about\b|same\b)/i.test(text.trim())) { counters.reused++; return this.last; }
+    if (cached) {
+      counters.reused++;
+      if (scope === undefined) this.standaloneLast = cached;
+      return cached;
+    }
+    // Only a standalone, single-stream learner can assume an implicit predecessor.
+    // Pi supplies a scoped cache and its own branch transcript, never a cwd-wide "last".
+    if (scope === undefined && this.standaloneLast && /^(?:also )?(?:follow up|continue)[.!]?$/i.test(text.trim())) {
+      counters.reused++;
+      return this.standaloneLast;
+    }
     counters.assessments++;
     let result = localAssessment(text);
     if (result === "ambiguous" && classify) {
@@ -70,7 +86,8 @@ export class RouterLearning {
       }
     }
     this.cache.set(key, result); if (this.cache.size > CAPS.cache) this.cache.delete(this.cache.keys().next().value!);
-    this.last = result; return result;
+    if (scope === undefined) this.standaloneLast = result;
+    return result;
   }
   private async open() {
       if (!this.db) {

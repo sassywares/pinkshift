@@ -1,15 +1,15 @@
 import type { Catalog, Profile } from "./catalog.js";
 import { capability, type Quality, type Task } from "./capabilities.js";
 
-interface Rate { input: number; output: number }
-interface Candidate {
+interface Rate { input: number; output: number; cacheRead?: number; cacheWrite?: number }
+export interface Candidate {
   provider: string;
   id: string;
   contextWindow: number;
   cost?: Rate & { tiers?: (Rate & { inputTokensAbove: number })[] };
 }
 
-function rate(model: Candidate, input: number) {
+function prices(model: Candidate, input: number) {
   if (!model.cost) return undefined;
   let price: Rate = model.cost;
   let threshold = -1;
@@ -23,7 +23,7 @@ function rate(model: Candidate, input: number) {
     }
   }
   const total = price.input + price.output;
-  return Number.isFinite(total) && price.input >= 0 && price.output >= 0 ? total : undefined;
+  return Number.isFinite(total) && price.input >= 0 && price.output >= 0 ? price : undefined;
 }
 
 const priority: Record<Quality, number> = { meets: 3, partial: 2, unknown: 1, shortfall: 0 };
@@ -36,9 +36,10 @@ export function rankCandidates<M extends Candidate>(models: readonly M[], task: 
     const key = `${model.provider}/${model.id}`;
     const profile = profiles.get(key);
     const remaining = capacity?.get(key);
+    const price = prices(model, input);
     return {
       model, ...capability(task, profile, local.get(key) ?? 0),
-      rate: rate(model, input), fast: profile?.fast === true,
+      price, rate: price && price.input + price.output, fast: profile?.fast === true,
       capacity: remaining !== undefined && remaining >= 0 && remaining <= 1 ? remaining : undefined,
     };
   });
