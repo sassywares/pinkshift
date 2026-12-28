@@ -193,4 +193,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R07](revisions/R07-subagent-routing.md) | 2026-12-28 | amend | P5 | Wire real subagent dispatch to Pinkshift | applied |
 | [R08](revisions/R08-compact-model-ids.md) | 2026-12-28 | amend | P1, P2 | Use compact matching picker IDs and names | applied |
 | [R09](revisions/R09-enrollment-copy.md) | 2026-12-28 | amend | P2 | Clarify general vs provider-scoped enrollment in the checklist | applied |
-| [R10](revisions/R10-feedback-subcommand.md) | 2026-12-28 | amend | P4 | Consolidate feedback under /pinkshift | open |
+| [R10](revisions/R10-feedback-subcommand.md) | 2026-12-28 | amend | P4 | Consolidate feedback under /pinkshift | applied |

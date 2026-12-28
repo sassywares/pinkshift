@@ -3,12 +3,12 @@ artifact: revision
 r: 10
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P4]
-commit: null
+commit: b514968738d7792519f4b869a757b8f13b95abbd
 ---
 
 # R10 — Bring feedback under the Pinkshift command
@@ -48,3 +48,5 @@ commit: null
   - Answer: “yes, also luna won again” — confirmed merging feedback into /pinkshift and removing the separate command.
 
 ## Recorded
+
+- R10.1 applied: `/pinkshift feedback good|bad` replaces the standalone command. Only the command entry point and usage changed. Targeted rating, invalid syntax and retry tests passed. Manual QA remains pending.
