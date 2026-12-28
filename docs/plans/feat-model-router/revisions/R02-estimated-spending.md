@@ -3,12 +3,12 @@ artifact: revision
 r: 2
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P4, P5]
-commit: null
+commit: 8692baf9dd59094f8bd87adfbcaf6cd61861b834
 ---
 
 # R02 — Use conservative cost estimates for classification admission
@@ -32,3 +32,8 @@ commit: null
   - Answer: “sure” — confirmed the D13 amendment and resumption.
 
 ## Recorded
+
+- R02.1 applied: D13 now specifies estimated admission costs rather than an invoice guarantee. Scoped classification uses bounded input and caller wait, zero automatic retries and conservative payload pricing. Rejected or unreported usage retains the precharge; late overruns are reconciled. Pi 1.11.0's typed classifier has no output cap.
+  - Superseded: “D13: Use one adaptive classification budget across the orchestrator and all descendant agents. Scale with workload, not agent count; bound calls, latency and expenditure. Fall back to local routing when exhausted without interrupting execution. Determine numeric limits through benchmarks (user selected C).”
+- R02.2 applied: P5 distinguishes shared admission limits from provider charges. A workload-sized root pool coordinates concurrent descendants and falls back locally when exhausted or unsafe. The lock fixture now releases its empty directory after observing reconciliation. Fault injection covers marker creation, ledger write, rename and marker removal after rejection and overrun.
+- Verification: 63 tests passed; the Node 24 synthetic benchmark gave identical admission counts with cold storage and one million observations across two aggregate rows. Manual QA and code approval remain pending.

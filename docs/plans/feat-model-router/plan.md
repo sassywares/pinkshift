@@ -185,4 +185,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | R | Date | Class | Target | Summary | Status |
 |---|---|---|---|---|---|
 | [R01](revisions/R01-explicit-recovery.md) | 2026-12-28 | amend | P3 | Stop safely and require explicit compaction and retry on no-fit | applied |
-| [R02](revisions/R02-estimated-spending.md) | 2026-12-28 | amend | P4, P5 | Reserve estimated costs across the agent tree and enforce admission limits | open |
+| [R02](revisions/R02-estimated-spending.md) | 2026-12-28 | amend | P4, P5 | Reserve estimated costs across the agent tree and enforce admission limits | applied |
