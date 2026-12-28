@@ -45,4 +45,8 @@ test("invalid inherited contexts and budget replacement fail closed; physical pa
   expect(() => prepareDelegation({ ...request, env: child.env, budgetHandle: "other" })).toThrow("budget handle conflicts");
   expect(prepareDelegation({ ...request, parent: "physical", env: child.env })).toBeUndefined();
   expect(readDelegationContext({})).toBeUndefined();
+  const pin = { provider: "a", model: "x", thinkingLevel: "unknown" };
+  const launch = { provider: "pinkshift-child-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", pin };
+  expect(() => readDelegationContext({ [DELEGATION_ENV]: JSON.stringify({ ...child.context, launch }) })).toThrow("Invalid delegated");
+  expect(() => prepareDelegation({ ...request, selection: { kind: "pin", pin } as ChildSelection })).toThrow("thinking level");
 });

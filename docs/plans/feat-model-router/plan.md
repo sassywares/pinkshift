@@ -171,7 +171,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 **Work (vertical):**
 - Test standalone operation and a separate optional subagent integration. Handle scopes, explicit pins/profiles, parallel and background jobs, partial failure and cleanup. Document the integration boundary; do not silently change other repositories.
 
-**Done when:** Children can choose distinct eligible models; conflicting pins are rejected clearly and concurrent descendants cannot each consume the whole pool. In P5-Q1, the aggregate limit applies to admissions, not the provider invoice (R02).
+**Done when:** Children can choose distinct eligible models; conflicting pins are rejected clearly and concurrent descendants cannot each consume the whole pool. In P5-Q1, the aggregate limit applies to admissions, not the provider invoice (R02). Connect the optional sassy-pi-extensions subagent host to Pinkshift. An unpinned Auto child must load the router even for an explicit parent -e load, inherit provider scope and the shared budget, and select its own physical model and thinking level. Respect explicit pins and profiles and leave non-Pinkshift launches unchanged. (R07)
 
 #### QA — P5 (Manual)
 
@@ -190,3 +190,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R04](revisions/R04-model-picker.md) | 2026-12-28 | amend | P1, P2 | Group distinct Pinkshift model names | applied |
 | [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | applied |
 | [R06](revisions/R06-route-footer.md) | 2026-12-28 | amend | P5 | Render actual general and provider routes in Usage | applied |
+| [R07](revisions/R07-subagent-routing.md) | 2026-12-28 | amend | P5 | Wire real subagent dispatch to Pinkshift | open |

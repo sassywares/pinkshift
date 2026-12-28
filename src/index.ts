@@ -1,12 +1,14 @@
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { serveChildren } from "./child.js";
 import { tmpdir } from "node:os";
 import { cleanupBudget, createBudget, reserveBudget, reconcileBudget, type BudgetHandle } from "./budget.js";
-import { prepareDelegation, readDelegationContext, type ChildSelection } from "./delegation.js";
+import { AUTO_LEVELS, PIN_LEVELS, prepareDelegation, readDelegationContext, type ChildSelection } from "./delegation.js";
 import { estimateTokens, getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { chooseProviders } from "./enrollment.js";
-import { createModelPicker } from "./models.js";
+import { createModelPicker, type Router } from "./models.js";
 import { CAPS, counters, capabilityScore, RouterLearning, workloadLimits, type Assessment } from "./learning.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
@@ -47,13 +49,13 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
       if (typeof parsed?.directory === "string" && typeof parsed?.id === "string") handle = parsed;
     } catch { /* invalid handles fail local */ }
   }
-  let scope: { providers: string[]; cwd: string; general: boolean } | undefined;
+  let scope: { providers: string[]; cwd: string; general: boolean; model?: ExtensionContext["model"] } | undefined;
   let leases = 0;
   let closing = false;
   const cleanup = () => { if (closing && !leases && handle && !inherited && cleanupBudget(handle)) handle = undefined; };
   return {
     inherited,
-    setScope(providers: string[], cwd: string, general: boolean) { scope = { providers, cwd, general }; },
+    setScope(providers: string[], cwd: string, general: boolean, model?: ExtensionContext["model"]) { scope = { providers, cwd, general, model }; },
     budget(workload = "") {
       if (closing) return undefined;
       if (!handle && !inherited) {
@@ -67,8 +69,8 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
       let released = false;
       return () => { if (!released) { released = true; leases--; cleanup(); } };
     },
-    prepareChild(selection: ChildSelection, providers: readonly string[] = scope?.providers ?? [], childCwd = scope?.cwd) {
-      if (!scope || !childCwd || closing) throw new Error("Pinkshift: no active Auto routing scope");
+    prepareChild(selection: ChildSelection, providers: readonly string[] = scope?.providers ?? [], childCwd = scope?.cwd, model?: ExtensionContext["model"]) {
+      if (!scope || !childCwd || closing || (model && scope.model !== model)) throw new Error("Pinkshift: no active Auto routing scope");
       const parentAllowed = restrictions(scope.cwd);
       const childAllowed = restrictions(childCwd);
       const enrolled = scope.general ? providersFile(enrollmentPath(), "pinkshift/config.json") ?? [] : undefined;
@@ -77,8 +79,9 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
       const budget = this.budget();
       if (!budget) throw new Error("Pinkshift: shared budget unavailable");
       const prepared = prepareDelegation({ parent: "auto", env, providers: providers.filter(p => liveScope.includes(p)), budgetHandle: inherited?.budgetHandle ?? JSON.stringify(budget), selection })!;
+      if (!prepared.context.providers.length) throw new Error("Pinkshift: no permitted providers for this child");
       const release = this.hold()!;
-      return { ...prepared, release };
+      return { ...prepared, scope: scope.general ? undefined : scope.providers[0], release };
     },
     close() { closing = true; cleanup(); },
   };
@@ -103,7 +106,40 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     explanation = undefined;
   };
   const picker = createModelPicker(pi);
-  pi.on("session_start", async (_event, { modelRegistry }) => {
+  const launch = host.inherited?.launch;
+  const requiredLaunch = () => launch && pi.getFlag(launch.provider);
+  const selectedLaunch = (ctx: ExtensionContext, model = ctx.model) =>
+    launch && model && model === ctx.model && model.provider === launch.provider && model.id === "auto" &&
+    model.api === "pi-virtual" && ctx.modelRegistry.find(launch.provider, "auto") === model;
+  const refusal = "Pinkshift: delegated virtual model not selected; refusing child prompt";
+  let current: ExtensionContext | undefined;
+  serveChildren(pi, host, fileURLToPath(import.meta.url), () => current, model => picker.known.has(model));
+  if (launch) {
+    // CLI model lookup precedes session_start. Bind only this launch's private pair,
+    // never a public picker ID that could already name a physical model.
+    const { provider, scope } = launch;
+    pi.registerVirtualModel({ provider, id: "auto", name: "Pinkshift child", ...router(scope, provider, "auto") });
+    pi.registerFlag(provider, { type: "boolean", description: "Require this delegated Pinkshift launch" });
+    // Pi also accepts case-insensitive/fuzzy CLI matches. Never send the prompt
+    // if startup selected a physical model or another extension changed it.
+    pi.on("input", (_event, ctx) => {
+      if (requiredLaunch() && !selectedLaunch(ctx)) {
+        console.error(refusal);
+        return { action: "handled" };
+      }
+    });
+    // A later before_agent_start handler can change the live model after input.
+    // Abort the active controller even if a same-key change skipped model_select.
+    pi.on("agent_start", (_event, ctx) => {
+      if (requiredLaunch() && !selectedLaunch(ctx)) {
+        ctx.abort();
+        console.error(refusal);
+      }
+    });
+  }
+  pi.on("session_start", async (_event, ctx) => {
+    current = ctx;
+    const { modelRegistry } = ctx;
     resetSelection();
     // An unprimed Pi runtime can have a catalog but no availability snapshot.
     if (!modelRegistry.getAvailable().some(model => model.api !== "pi-virtual") && modelRegistry.refresh) {
@@ -111,7 +147,12 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     }
     refreshModels(modelRegistry);
   });
-  pi.on("model_select", (_event, ctx) => {
+  pi.on("model_select", (event, ctx) => {
+    if (requiredLaunch() && !selectedLaunch(ctx, event.model)) {
+      ctx.abort();
+      console.error(refusal);
+    }
+    current = ctx;
     resetSelection();
     refreshModels(ctx.modelRegistry);
   });
@@ -119,6 +160,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
   pi.on("session_tree", resetSelection);
   pi.on("session_shutdown", (_event, ctx) => {
     resetSelection();
+    current = undefined;
     host.close();
     picker.clear(ctx.modelRegistry);
   });
@@ -188,12 +230,21 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
   });
   pi.on("agent_settled", async () => { inRun = false; lastRoute = undefined; lastTurnFailed = false; resetRecovery(); });
   function refreshModels(registry: ExtensionContext["modelRegistry"]) {
-    return picker.refresh(registry, (scope, virtualProvider, virtualModel) => {
+    return picker.refresh(registry, router);
+  }
+  function router(scope: string | undefined, virtualProvider: string, virtualModel: string): Router {
       const general = scope === undefined;
       const provider = scope ?? "pinkshift";
+      const delegated = launch?.provider === virtualProvider;
+      const pin = delegated ? launch?.pin : undefined;
       return {
-        thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh"],
+        thinkingLevels: pin ? PIN_LEVELS : AUTO_LEVELS,
         async route(request, routeCtx) {
+          // Pi may still resolve a virtual model after abort. Reject before any classifier work.
+          if (requiredLaunch()) {
+            request.signal?.throwIfAborted();
+            if (!delegated || !selectedLaunch(routeCtx, request.model)) throw new Error(refusal);
+          }
           const epoch = selectionEpoch;
           const allowed = restrictions(routeCtx.cwd);
           const inherited = host.inherited;
@@ -212,7 +263,15 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
           }
           const scopedProviders = (enrolled ?? [provider]).filter(id => (!allowed || allowed.includes(id)) && (!inherited || inherited.providers.includes(id)));
           if (!scopedProviders.length) throw new Error("Pinkshift: delegated provider scope permits no Auto providers.");
-          host.setScope(scopedProviders, routeCtx.cwd, general);
+          if (delegated) picker.known.add(request.model);
+          host.setScope(scopedProviders, routeCtx.cwd, general, request.model);
+          // Resolve pins exactly in the child's catalog. Pi CLI's fuzzy/custom model
+          // fallback must never silently dispatch a different physical model.
+          const target = pin && routeCtx.modelRegistry.find(pin.provider, pin.model);
+          if (pin && (!scopedProviders.includes(pin.provider) || !target || target.api === "pi-virtual" ||
+              target.provider !== pin.provider || target.id !== pin.model)) {
+            throw new Error(`Pinkshift: delegated pin ${pin.provider}/${pin.model} is unavailable or outside provider scope`);
+          }
           const hasImage = request.messages.some((message) =>
             Array.isArray(message.content) && message.content.some((part) => part.type === "image"));
           // Combine Pi's transcript estimate with the most recent measured usage; either can
@@ -229,7 +288,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             }
           }
           const input = Math.max(estimated, measured);
-          const catalog = routeCtx.modelRegistry.getAll();
+          const catalog = target ? [target] : routeCtx.modelRegistry.getAll();
           const candidates = catalog.filter((model) =>
             scopedProviders.includes(model.provider) && model.api !== "pi-virtual" &&
             routeCtx.modelRegistry.hasConfiguredAuth(model) && model.input.includes("text") &&
@@ -238,6 +297,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             model.contextWindow > 0 && model.maxTokens > 0 &&
             input + Math.max(16384, model.maxTokens, Math.ceil(input * 0.2)) < model.contextWindow);
           if (!candidates.length) {
+            if (pin) throw new Error(`Pinkshift: no authenticated match safely fits this request for delegated pin ${pin.provider}/${pin.model}. Check its credentials, input support and context window.`);
             throw new Error(`Pinkshift: no authenticated ${provider} model safely fits this request. If a permitted summary model is available, explicitly run Pi /compact, then deliberately retry; compaction alone will not resume this request. Otherwise select a suitable model or provider.`);
           }
           const sticky = request.reason === "retry" ? request.failed : request.previous;
@@ -256,12 +316,17 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             if (++retries > 3) throw new Error("Pinkshift: recovery limit reached. Check the provider and deliberately try again.");
             const error = request.failed?.message.errorMessage ?? "";
             const transient = /\b(?:429|500|502|503|504|overloaded|rate.limit|temporar(?:y|ily) unavailable)\b/i.test(error);
-            if (transient && request.failed && retries >= 2) {
+            if (!pin && transient && request.failed && retries >= 2) {
               unhealthy.add(`${request.failed.model.provider}/${request.failed.model.id}`);
               if (!toolTurn && candidates.some((model) => !unhealthy.has(`${model.provider}/${model.id}`))) previous = undefined;
             }
           } else if (request.reason !== "direct") {
             resetRecovery();
+          }
+          if (pin && target) {
+            // Pi's startup settings lookup saw the launch alias, not the physical pin.
+            const thinkingLevel = pin.thinkingLevel ?? pi.getSettings().modelThinkingLevels?.[`${target.provider}/${target.id}`] ?? request.thinkingLevel;
+            return { model: target, thinkingLevel: clampThinkingLevel(target, thinkingLevel) };
           }
           let learner = learners.get(routeCtx.cwd);
           if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd, true); learners.set(routeCtx.cwd, learner); }
@@ -345,7 +410,6 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
           return { model, thinkingLevel };
         },
       };
-    });
   }
   // Predispatch checks lack the incoming prompt, and error-triggered checks may
   // follow a failed route. Leave ordinary in-run threshold compaction to Pi.

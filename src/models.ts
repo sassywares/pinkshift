@@ -3,7 +3,7 @@ import { configuredProviders } from "./enrollment.js";
 
 type Registry = ExtensionContext["modelRegistry"];
 type Model = NonNullable<ExtensionContext["model"]>;
-type Router = Pick<ExtensionVirtualModel, "route" | "thinkingLevels">;
+export type Router = Pick<ExtensionVirtualModel, "route" | "thinkingLevels">;
 
 function providerName(registry: Registry, provider: string) {
   if (provider === "anthropic") return "Claude";
@@ -34,10 +34,11 @@ function entries(registry: Registry, providers: string[]) {
 
 export function createModelPicker(pi: ExtensionAPI) {
   let namespace = "pinkshift";
+  // A queued launch must reject a removed selection, not silently treat it as manual.
+  const known = new WeakSet<Model>();
   const registered = new Map<string, { name: string; model?: Model }>();
   function owns(registry: Registry, model: Model | undefined) {
-    return model?.api === "pi-virtual" && model.provider === namespace &&
-      registered.get(model.id)?.model === model && registry.find(namespace, model.id) === model;
+    return model?.api === "pi-virtual" && known.has(model) && registry.find(model.provider, model.id) === model;
   }
   function remove(registry: Registry, id: string) {
     const entry = registered.get(id)!;
@@ -72,9 +73,11 @@ export function createModelPicker(pi: ExtensionAPI) {
     for (const { id, name, scope } of wanted) {
       if (registered.get(id)?.name === name) continue;
       pi.registerVirtualModel({ provider: namespace, id, name, ...router(scope, namespace, id) });
-      registered.set(id, { name, model: registry.find?.(namespace, id) });
+      const model = registry.find?.(namespace, id);
+      if (model?.api === "pi-virtual") known.add(model);
+      registered.set(id, { name, model });
     }
     return providers;
   }
-  return { refresh, clear, owns };
+  return { refresh, clear, owns, known };
 }
