@@ -3,12 +3,12 @@ artifact: revision
 r: 9
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P2]
-commit: null
+commit: bd1a99e68f34310b4326c21f1a3ea265b6e20b12
 ---
 
 # R09 — Explain which models enrollment affects
@@ -43,3 +43,5 @@ commit: null
   - Superseded: none — adds acceptance detail.
 
 ## Recorded
+
+- R09.1 applied: The enrollment checklist explains Auto-only selection and availability of unchecked provider routes. Tested at 80 and 24 columns. No eligibility change. Manual QA remains pending.
