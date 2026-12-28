@@ -3,12 +3,12 @@ artifact: revision
 r: 6
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P5]
-commit: null
+commit: 00269ccf41ebae19dd94258cb518c8d6c869df9f
 ---
 
 # R06 — Show general and provider-specific routes in Usage
@@ -51,3 +51,7 @@ commit: null
   - Answer: “yes to all” — confirmed. Update Pinkshift and the Usage integration in sassy-pi-extensions with the two specified labels.
 
 ## Recorded
+
+- R06.1 applied: D20 and P5-Q2 now specify general and scoped route labels. Pinkshift emits scope, virtual identity, effective level and physical identity. The optional Usage consumer in sassy-pi-extensions 2d86de88a1a7569bb64c6445c2c943bae6e1a76c renders the label and resets on manual selection. Verified in isolated fixtures. Manual QA remains pending.
+  - Superseded: D20: Keep normal routing quiet and make explanations available on demand through `/pinkshift` (selection rationale, excluded alternatives, context fit, classification overhead and provider availability). In the integrated footer use `auto (provider/model) • thinking` with the actual routed provider, model and effective thinking level, e.g. `auto (openai-codex/gpt-6.3-astra) • high`. Use one literal space after `auto`, a slash inside parentheses and the bullet `•`, not a middle dot. No unsolicited routine routing messages (user selected C and specified the format).
+  - Superseded QA: | P5-Q2 | With a compatible usage footer, route a fake reasoning request through Auto. Verify `auto (provider/model) • high` appears once with the actual physical route and no routine notification. Check that `/pinkshift` explains the decision on demand and manual selection restores the standard model label. | Manual | Pending | |
