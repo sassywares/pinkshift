@@ -32,10 +32,10 @@ for (const late of [false, true]) test(`routed ${late ? "late overrun" : "overfl
     const model = { provider: "fake", id: "model", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     let calls = 0;
     let resolve!: (value: any) => void;
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => [{ provider: "fake", cost: { input: 0, output: 0 } }],
       classify: async () => { calls++; return late ? await new Promise(r => { resolve = r; }) : { usage: { cost: { total: Number.MAX_VALUE } } }; } };
-    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
+    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     expect((await route("Consider several possible approaches to this task" )).model).toBe(model);
@@ -58,10 +58,10 @@ test("a rejected classifier retains its precharge but releases the pending oblig
     const handlers = new Map<string, Function>(), routes = new Map<string, Function>();
     const model = { provider: "fake", id: "model", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     let calls = 0;
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => [{ provider: "fake", cost: { input: 0.1, output: 0.1 } }],
       classify: async () => { calls++; throw new Error("unknown usage"); } };
-    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
+    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     await route("Consider several possible approaches to this task");
@@ -81,10 +81,10 @@ test("concurrent routed siblings overlap, but a later route waits for unresolved
     const model = { provider: "fake", id: "model", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     let calls = 0;
     const resolves: ((value: any) => void)[] = [];
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => [{ provider: "fake", cost: { input: 0, output: 0 } }],
       classify: async () => { calls++; return await new Promise(r => resolves.push(r)); } };
-    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
+    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     const first = route("Consider several possible approaches to this task");
@@ -108,10 +108,10 @@ test("dense escaped requests and higher price tiers are included in the precharg
     const handlers = new Map<string, Function>(), routes = new Map<string, Function>();
     const model = { provider: "fake", id: "model", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     let payload: any;
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => [{ provider: "fake", cost: { input: 0.01, output: 0.01, tiers: [{ inputTokensAbove: 1, input: 0.1, output: 0.2 }] } }],
       classify: async (_model: any, request: any) => { payload = request; return {}; } };
-    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
+    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     await routes.get("fake")!({ messages: [{ role: "user", content: `Consider possible approaches ${'"\\😀'.repeat(100)}` }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     expect(payload).toBeDefined();
@@ -131,10 +131,10 @@ test("concurrent oversized routes never discover or dispatch an unbounded classi
     const model = { provider: "fake", id: "model", api: "fake", input: ["text"], contextWindow: 10000000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     let discoveries = 0;
     let calls = 0;
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => { discoveries++; return [{ provider: "fake", cost: { input: 0, output: 0 } }]; },
       classify: async () => { calls++; throw new Error("must not dispatch"); } };
-    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
+    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => routes.get("fake")!(
       { messages: [{ role: "user", content: `Consider multiple approaches ${i} ${"x".repeat(100000)}` }], reason: "direct", thinkingLevel: "off" },

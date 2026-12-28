@@ -9,6 +9,7 @@ import {
   estimateTokens,
   DefaultResourceLoader,
   ModelRuntime,
+  resolveCliModel,
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -24,13 +25,18 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
-async function fixture(compaction: boolean, existingDir?: string, keepRecentTokens?: number) {
+async function scratchDir(existingDir?: string) {
   await mkdir(scratch, { recursive: true });
   const dir = existingDir ?? await mkdtemp(join(scratch, "pinkshift-sdk-"));
   if (!existingDir) cleanups.push(() => rm(dir, { recursive: true, force: true }));
   const priorAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = dir;
   cleanups.push(async () => { if (priorAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorAgentDir; });
+  return dir;
+}
+
+async function fixture(compaction: boolean, existingDir?: string, keepRecentTokens?: number) {
+  const dir = await scratchDir(existingDir);
   const settingsPath = join(dir, "settings.json");
   const settings = JSON.stringify({ defaultProvider: provider, defaultModel: small, compaction: { enabled: compaction, ...(keepRecentTokens === undefined ? {} : { keepRecentTokens }) }, retry: { enabled: false } });
   await writeFile(settingsPath, settings);
@@ -107,8 +113,8 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
 }
 
 function autoModel(runtime: ModelRuntime) {
-  const auto = runtime.getModels(provider).find((m) => m.api === "pi-virtual");
-  expect(auto).toBeDefined();
+  const auto = runtime.getModel("pinkshift", provider);
+  expect(auto?.api).toBe("pi-virtual");
   return auto!;
 }
 
@@ -119,9 +125,9 @@ describe("F6 route classifier integration", () => {
     const handlers = new Map<string, Function>();
     let route!: Function;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
-      registerVirtualModel: (model: any) => { if (model.provider === provider) route = model.route; } } as never);
+      registerVirtualModel: (model: any) => { if (model.id === provider) route = model.route; } } as never);
     let calls = 0;
-    const registry = { getAll: () => [physical], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [physical], getAvailable: () => [physical], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => [{ provider, cost: { input: 1, output: 1 } }],
       classify: async (_model: any, _payload: any, options: any) => {
         calls++;
@@ -148,11 +154,11 @@ describe("F6 route classifier integration", () => {
     const handlers = new Map<string, Function>();
     let route!: Function;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
-      registerVirtualModel: (model: any) => { if (model.provider === provider) route = model.route; } } as never);
+      registerVirtualModel: (model: any) => { if (model.id === provider) route = model.route; } } as never);
     const classifier = { provider, cost: { input: 1, output: 1 } };
     let available: any[] = [];
     const payloads: any[] = [];
-    const registry = { getAll: () => [physical], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [physical], getAvailable: () => [physical], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => available,
       classify: async (_model: any, payload: any) => { payloads.push(payload); return { stopReason: "stop", answers: { difficulty: { type: "choice", choice: "complex" } }, usage: { cost: { total: 0.0002 } } }; } };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
@@ -187,9 +193,57 @@ describe("F6 route classifier integration", () => {
 });
 
 describe("P1 real Pi SDK with disposable fake catalog", () => {
+  for (const cold of [true, false]) test(`startup resolves CLI and defaults before dynamic registration (cold snapshot: ${cold})`, async () => {
+    const dir = await scratchDir();
+    const config = {
+      api: "openai-completions" as const, baseUrl: "https://invalid.invalid", apiKey: "fixture-only",
+      models: [{ id: small, name: small, reasoning: false, input: ["text" as const],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 272_000, maxTokens: 8192 }],
+    };
+    // File providers start cold; registering a provider directly populates Pi's snapshot.
+    const modelsPath = join(dir, "models.json");
+    if (cold) await writeFile(modelsPath, JSON.stringify({ providers: { [provider]: config } }));
+    const runtime = await ModelRuntime.create({
+      authPath: join(dir, "auth.json"), modelsPath: cold ? modelsPath : null, refreshOnCreate: false, allowModelNetwork: false,
+    });
+    cleanups.push(() => runtime.dispose());
+    if (!cold) runtime.registerProvider(provider, config);
+    const settingsManager = SettingsManager.inMemory({ defaultProvider: "pinkshift", defaultModel: cold ? provider : "general" });
+    const loader = new DefaultResourceLoader({
+      cwd: dir, agentDir: dir, settingsManager, additionalExtensionPaths: [extension],
+      noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+    });
+    await loader.reload();
+    expect(loader.getExtensions().errors).toEqual([]);
+    expect(runtime.getAvailableSnapshot().some(model => model.provider === provider)).toBe(!cold);
+    const cli = (cliModel: string) => resolveCliModel({ cliModel, modelRuntime: runtime });
+    expect(cli(`${provider}/${small}`).model?.id).toBe(small);
+    for (const id of ["general", provider]) {
+      expect(cli(`pinkshift/${id}`).error).toContain("not found");
+    }
+    const { session, modelFallbackMessage } = await createAgentSession({
+      cwd: dir, agentDir: dir, modelRuntime: runtime, resourceLoader: loader,
+      sessionManager: SessionManager.inMemory(dir), settingsManager, noTools: true,
+    });
+    cleanups.push(async () => { session.dispose(); });
+    // Pi cannot resolve a dynamic default here. Do not override its fallback on bind.
+    if (cold) expect(modelFallbackMessage).toContain("No models available");
+    else expect(session.model?.id).toBe(small);
+    const initial = session.model;
+    await session.bindExtensions({});
+    expect(session.model).toEqual(initial);
+    for (const id of ["general", provider]) {
+      const current = runtime.getModel("pinkshift", id);
+      expect(current?.api).toBe("pi-virtual");
+      expect(cli(`pinkshift/${id}`).model).toBe(current);
+    }
+    await session.setModel(autoModel(runtime));
+    expect(session.model?.id).toBe(provider);
+  });
+
   test("general Auto fails closed until enrollment and honors project restrictions", async () => {
     const f = await fixture(false);
-    const general = f.runtime.getModel("pinkshift", "pinkshift-auto")!;
+    const general = f.runtime.getModel("pinkshift", "general")!;
     expect(general).toBeDefined();
     await f.session.setModel(general);
     await f.session.prompt("empty enrollment");
@@ -217,9 +271,9 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const handlers = new Map<string, Function>();
     const routes = new Map<string, Function>();
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
-      registerVirtualModel: (model: { provider: string; route: Function }) => routes.set(model.provider, model.route) } as never);
+      registerVirtualModel: (model: { id: string; route: Function }) => routes.set(model.id, model.route) } as never);
     let authorized = true;
-    const registry = { getAll: () => [first, second, third], hasConfiguredAuth: () => authorized };
+    const registry = { getAll: () => [first, second, third], getAvailable: () => [first, second, third], hasConfiguredAuth: () => authorized };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     await mkdir(join(f.dir, "pinkshift"), { recursive: true });
     await writeFile(join(f.dir, "pinkshift", "config.json"), JSON.stringify({ providers: [provider, "fixture-second"] }));
@@ -227,21 +281,21 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [provider, "fixture-third"] }));
     const request = { messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], thinkingLevel: "off" };
     const ctx = { cwd: f.dir, modelRegistry: registry };
-    expect((await routes.get("pinkshift")!(request, ctx)).model.provider).toBe(provider);
+    expect((await routes.get("general")!(request, ctx)).model.provider).toBe(provider);
     await expect(routes.get("fixture-second")!(request, ctx)).rejects.toThrow("prohibited");
     expect((await routes.get("fixture-third")!(request, ctx)).model.provider).toBe("fixture-third");
     authorized = false;
-    await expect(routes.get("pinkshift")!(request, ctx)).rejects.toThrow("no authenticated");
+    await expect(routes.get("general")!(request, ctx)).rejects.toThrow("no authenticated");
   });
 
   test("enrollment command saves explicitly and cancellation preserves files", async () => {
     const f = await fixture(false);
     let command: any;
-    pinkshift({ on: () => {}, registerCommand: (name: string, options: unknown) => { if (name === "pinkshift") command = options; } } as never);
+    pinkshift({ on: () => {}, registerVirtualModel: () => {}, registerCommand: (name: string, options: unknown) => { if (name === "pinkshift") command = options; } } as never);
     const path = join(f.dir, "pinkshift", "config.json");
     const available = await f.runtime.getAvailable(provider);
     const keys = [" ", "\r"];
-    const ctx = { mode: "tui", hasUI: true, modelRegistry: { getAvailable: () => available, hasConfiguredAuth: () => true },
+    const ctx = { mode: "tui", hasUI: true, modelRegistry: { getAll: () => available, getAvailable: () => available, hasConfiguredAuth: () => true },
       ui: {
         custom: (factory: Function) => new Promise(resolve => {
           const list = factory({ requestRender() {} }, {}, {}, resolve);
@@ -253,13 +307,13 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const saved = await readFile(path, "utf8");
     expect(JSON.parse(saved)).toEqual({ providers: [provider] });
     await f.session.reload();
-    expect(f.runtime.getModel("pinkshift", "pinkshift-auto")).toBeDefined();
+    expect(f.runtime.getModel("pinkshift", "general")).toBeDefined();
     expect(await readFile(path, "utf8")).toBe(saved);
     keys[1] = "\x1b";
     await command.handler("enroll", ctx);
     expect(await readFile(path, "utf8")).toBe(saved);
     const fresh = await fixture(false, f.dir);
-    await fresh.session.setModel(fresh.runtime.getModel("pinkshift", "pinkshift-auto")!);
+    await fresh.session.setModel(fresh.runtime.getModel("pinkshift", "general")!);
     await fresh.session.prompt("persisted enrollment");
     expect(fresh.requests).toEqual([large]);
     expect(await readFile(f.settingsPath, "utf8")).toBe(f.settings);
@@ -272,10 +326,10 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const registered: any[] = [];
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
       registerVirtualModel: (model: unknown) => registered.push(model) } as never);
-    const registry = { getAll: () => [physical, { ...physical, provider: "pinkshift-general" }], hasConfiguredAuth: () => true };
+    const registry = { getAll: () => [physical, { ...physical, provider: "pinkshift-general" }], getAvailable: () => [physical], hasConfiguredAuth: () => true };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    expect(registered.find((model) => model.provider === "pinkshift")?.name).toBe("Pinkshift Auto");
-    const general = registered.find((model) => model.name === "Pinkshift General Auto");
+    expect(registered.map(model => [model.provider, model.id])).toEqual([["pinkshift-general-2", "general"], ["pinkshift-general-2", "pinkshift"]]);
+    const general = registered.find((model) => model.name === "Pinkshift");
     expect(general.provider).toBe("pinkshift-general-2");
     await mkdir(join(f.dir, "pinkshift"), { recursive: true });
     await writeFile(join(f.dir, "pinkshift", "config.json"), JSON.stringify({ providers: ["pinkshift"] }));
@@ -407,11 +461,11 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const handlers = new Map<string, Function>();
     let route!: Function;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
-      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+      registerVirtualModel: (model: { id: string; route: Function }) => { if (model.id === provider) route = model.route; } } as never);
     const smallModel = f.runtime.getModel(provider, small)!;
     const largeModel = f.runtime.getModel(provider, large)!;
     let models = [smallModel, largeModel];
-    const registry = { getAll: () => models, hasConfiguredAuth: () => true };
+    const registry = { getAll: () => models, getAvailable: () => models, hasConfiguredAuth: () => true };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const ctx = { cwd: f.dir, modelRegistry: registry };
     const previous = { model: smallModel, thinkingLevel: "off" };
@@ -438,11 +492,11 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const handlers = new Map<string, Function>();
     let route!: Function;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
-      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+      registerVirtualModel: (model: { id: string; route: Function }) => { if (model.id === provider) route = model.route; } } as never);
     const smallModel = f.runtime.getModel(provider, small)!;
     const largeModel = f.runtime.getModel(provider, large)!;
     let models = [smallModel, largeModel];
-    const registry = { getAll: () => models, hasConfiguredAuth: () => true };
+    const registry = { getAll: () => models, getAvailable: () => models, hasConfiguredAuth: () => true };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const ctx = { cwd: f.dir, modelRegistry: registry };
     const user = { role: "user", content: [{ type: "text", text: "hello" }], timestamp: 0 };
@@ -471,9 +525,9 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     let route!: Function;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler),
       registerCommand: (name: string, command: { handler: Function }) => commands.set(name, command.handler),
-      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+      registerVirtualModel: (model: { id: string; route: Function }) => { if (model.id === provider) route = model.route; } } as never);
     const model = f.runtime.getModel(provider, small)!;
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true };
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const request = { reason: "direct", messages: [{ role: "user", content: "hello" }], thinkingLevel: "off" };
     const ctx = { cwd: f.dir, modelRegistry: registry };
@@ -516,21 +570,28 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
 
   test("threshold cancellation is limited to the virtual Auto model", async () => {
     const handlers = new Map<string, Function>();
-    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {} } as never);
-    const before = handlers.get("session_before_compact")!;
-    const auto = { id: "pinkshift-auto", api: "pi-virtual" };
-    expect(await before({ reason: "threshold" }, { model: auto })).toEqual({ cancel: true });
+    const physical = { provider, id: small, api: "openai-completions" };
+    const virtual = new Map<string, typeof physical>();
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+      registerVirtualModel(model: typeof physical) { virtual.set(model.id, { ...model, api: "pi-virtual" }); } } as never);
+    const modelRegistry = { getAll: () => [physical], getAvailable: () => [physical], hasConfiguredAuth: () => true,
+      find: (_provider: string, id: string) => virtual.get(id) };
+    await handlers.get("session_start")!({}, { modelRegistry });
+    const before = (reason: string, model?: typeof physical) => handlers.get("session_before_compact")!({ reason }, { model, modelRegistry });
+    const auto = virtual.get(provider)!;
+    expect(await before("threshold", virtual.get("general"))).toEqual({ cancel: true });
+    expect(await before("threshold", auto)).toEqual({ cancel: true });
     await handlers.get("before_agent_start")!();
-    expect(await before({ reason: "threshold" }, { model: auto })).toBeUndefined();
+    expect(await before("threshold", auto)).toBeUndefined();
     await handlers.get("turn_end")!({ message: { stopReason: "error" } });
-    expect(await before({ reason: "threshold" }, { model: auto })).toEqual({ cancel: true });
+    expect(await before("threshold", auto)).toEqual({ cancel: true });
     await handlers.get("agent_settled")!();
-    expect(await before({ reason: "threshold" }, { model: auto })).toEqual({ cancel: true });
+    expect(await before("threshold", auto)).toEqual({ cancel: true });
     for (const reason of ["manual", "overflow"]) {
-      expect(await before({ reason }, { model: auto })).toBeUndefined();
+      expect(await before(reason, auto)).toBeUndefined();
     }
-    for (const model of [{ id: small, api: "openai-completions" }, { id: "pinkshift-auto", api: "openai-completions" }, undefined]) {
-      expect(await before({ reason: "threshold" }, { model })).toBeUndefined();
+    for (const model of [physical, { ...auto, api: "openai-completions" }, { ...auto, provider: "foreign" }, { ...auto, id: "pinkshift-auto" }, undefined]) {
+      expect(await before("threshold", model)).toBeUndefined();
     }
   });
 
@@ -540,9 +601,9 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     let route: Function | undefined;
     pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler),
       registerCommand: () => {},
-      registerVirtualModel: (model: { provider: string; route: Function }) => { if (model.provider === provider) route = model.route; } } as never);
+      registerVirtualModel: (model: { id: string; route: Function }) => { if (model.id === provider) route = model.route; } } as never);
     const physical = f.runtime.getModel(provider, small)!;
-    const registry = { getAll: () => [physical], hasConfiguredAuth: () => true };
+    const registry = { getAll: () => [physical], getAvailable: () => [physical], hasConfiguredAuth: () => true };
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const request = { messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }], thinkingLevel: "off" };
     const ctx = { cwd: f.dir, modelRegistry: registry };
@@ -558,6 +619,32 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await rm(join(configDir, "pinkshift.json"));
     await expect(route!({ ...request, messages: [{ role: "user", content: [{ type: "image", data: "AA==", mimeType: "image/png" }] }] }, ctx)).rejects.toThrow("no authenticated");
     await expect(route!(request, { ...ctx, modelRegistry: { ...registry, hasConfiguredAuth: () => false } })).rejects.toThrow("no authenticated");
+  });
+
+  test("a late physical provider can reclaim a pair Pi would otherwise hide", async () => {
+    const f = await fixture(false);
+    f.runtime.registerProvider("pinkshift", {
+      api: "openai-completions", baseUrl: "https://invalid.invalid", apiKey: "fixture-only",
+      models: [{ id: "general", name: "Physical", reasoning: false, input: ["text"],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 272_000, maxTokens: 8192 }],
+    });
+    await f.session.setModel(f.runtime.getModel(provider, large)!);
+    expect(f.runtime.getModel("pinkshift", "general")?.name).toBe("Physical");
+    expect(f.runtime.getModel("pinkshift-general", "general")?.name).toBe("Pinkshift");
+    expect(f.session.model?.id).toBe(large);
+    expect(f.requests).toEqual([]);
+  });
+
+  test("SDK reload removes a disconnected provider's entry without leaving a second group", async () => {
+    const f = await fixture(false);
+    const entries = () => f.runtime.getModels().filter(model => model.api === "pi-virtual")
+      .map(model => `${model.provider}/${model.id}`);
+    expect(entries()).toEqual(["pinkshift/general", `pinkshift/${provider}`]);
+    f.runtime.unregisterProvider(provider);
+    await f.runtime.getAvailable();
+    await f.session.reload();
+    expect(entries()).toEqual(["pinkshift/general"]);
+    expect(f.requests).toEqual([]);
   });
 
   test("loading and reloading is opt-in and leaves the physical selection and settings alone", async () => {

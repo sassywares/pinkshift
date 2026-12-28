@@ -35,10 +35,10 @@ test(`${fault} on ${outcome} settlement fails closed after restoration`, async (
     const handlers = new Map<string, Function>(), routes = new Map<string, Function>();
     const model = { provider: "fake", id: "model", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     let calls = 0;
-    const registry = { getAll: () => [model], hasConfiguredAuth: () => true,
+    const registry = { getAll: () => [model], getAvailable: () => [model], hasConfiguredAuth: () => true,
       getAvailableOfType: async () => [{ provider: "fake", cost: { input: 0, output: 0 } }],
       classify: async () => { calls++; armed = true; if (outcome === "rejected") throw new Error("unknown usage"); return { usage: { cost: { total: 1 } } }; } };
-    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
+    pinkshift({ on: (name: string, fn: Function) => handlers.set(name, fn), registerCommand: () => {}, registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const route = (text: string) => routes.get("fake")!({ messages: [{ role: "user", content: text }], reason: "direct", thinkingLevel: "off" }, { cwd: dir, modelRegistry: registry });
     expect((await route("Consider several possible approaches to this task")).model).toBe(model);

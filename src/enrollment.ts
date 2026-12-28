@@ -6,8 +6,7 @@ export function configuredProviders(registry: ExtensionContext["modelRegistry"])
   return [...new Set(physical.map(model => model.provider))].sort();
 }
 
-export async function chooseProviders(ctx: ExtensionContext, initial: readonly string[] = []) {
-  const choices = configuredProviders(ctx.modelRegistry);
+export async function chooseProviders(ctx: ExtensionContext, choices: readonly string[], initial: readonly string[] = []) {
   if (!choices.length) {
     ctx.ui.notify("No providers available. Configure a provider in Pi, then reopen /pinkshift. Enrollment is unchanged.", "info");
     return;
@@ -45,7 +44,7 @@ export async function chooseProviders(ctx: ExtensionContext, initial: readonly s
         tui.requestRender();
       },
       render(width) {
-        const title = theme.fg("accent", theme.bold("Pinkshift · General Auto"));
+        const title = theme.fg("accent", theme.bold("Pinkshift · Providers"));
         const count = theme.fg("muted", `${draft.size - hidden}/${choices.length} selected`);
         const hints = "↑↓ move  •  Space toggle  •  Enter save  •  Esc cancel";
         const focused = list.getSelectedItem()!;
@@ -62,5 +61,5 @@ export async function chooseProviders(ctx: ExtensionContext, initial: readonly s
         ].map(line => truncateToWidth(line, width));
       },
     };
-  }, { blocked: { kind: "question", message: "Choose providers for Pinkshift General Auto" } });
+  }, { blocked: { kind: "question", message: "Choose providers for Pinkshift" } });
 }

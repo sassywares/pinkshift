@@ -23,11 +23,11 @@ test("child preparation rechecks parent enrollment and both project restrictions
   try {
     enroll(["a", "b"]);
     const models = ["a", "b"].map(provider => ({ provider, id: "model", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: false }));
-    const registry = { getAll: () => models, hasConfiguredAuth: () => true, getAvailableOfType: async () => [] };
+    const registry = { getAll: () => models, getAvailable: () => models, hasConfiguredAuth: () => true, getAvailableOfType: async () => [] };
     const handlers = new Map<string, Function>(), routes = new Map<string, Function>();
-    pinkshift({ on: (n: string, f: Function) => handlers.set(n, f), registerCommand: () => {}, registerVirtualModel: (m: any) => routes.set(m.provider, m.route) } as never, host);
+    pinkshift({ on: (n: string, f: Function) => handlers.set(n, f), registerCommand: () => {}, registerVirtualModel: (m: any) => routes.set(m.id, m.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
-    await routes.get("pinkshift")!({ messages: [{ role: "user", content: "hello" }], reason: "direct", thinkingLevel: "off" }, { cwd: parent, modelRegistry: registry });
+    await routes.get("general")!({ messages: [{ role: "user", content: "hello" }], reason: "direct", thinkingLevel: "off" }, { cwd: parent, modelRegistry: registry });
     enroll(["a"]);
     expect(() => host.prepareChild(pin("b"), ["a", "b"], child)).toThrow("conflicts");
     enroll(["a", "b"]);

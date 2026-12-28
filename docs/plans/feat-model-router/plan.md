@@ -92,7 +92,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 **Work (vertical):**
 - Register through Pi’s public extension API; filter for permitted provider, authentication, physical model, input, and context eligibility before ranking. Respect project restrictions. Keep manual model choices intact. Include disposable SDK fixtures, a clean-install guide and a named test procedure.
 
-**Done when:** The 272K → 1M → 272K fixture avoids a premature downshift and the no-fit behavior matches the confirmed policy. A physical selection is unaffected.
+**Done when:** The 272K → 1M → 272K fixture avoids a premature downshift and the no-fit behavior matches the confirmed policy. A physical selection is unaffected. Group Pinkshift models where Pi permits, with one Pinkshift general entry and one distinct Pinkshift <provider display name> per configured provider. Exclude unconfigured providers and preserve physical selections and collision safety. (R04)
 
 #### QA — P1 (Manual)
 
@@ -187,3 +187,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R01](revisions/R01-explicit-recovery.md) | 2026-12-28 | amend | P3 | Stop safely and require explicit compaction and retry on no-fit | applied |
 | [R02](revisions/R02-estimated-spending.md) | 2026-12-28 | amend | P4, P5 | Reserve estimated costs across the agent tree and enforce admission limits | applied |
 | [R03](revisions/R03-provider-multiselect.md) | 2026-12-28 | amend | P2 | Select configured providers with Space and save with Enter | applied |
+| [R04](revisions/R04-model-picker.md) | 2026-12-28 | amend | P1, P2 | Group distinct Pinkshift model names | open |

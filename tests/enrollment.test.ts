@@ -36,7 +36,7 @@ function fixture(providers: string[], saved?: string[]) {
     hasConfiguredAuth: (model: { provider: string }) => model.provider !== "unconfigured",
   };
   let command!: Function;
-  pinkshift({ on() {}, registerCommand(name: string, options: { handler: Function }) {
+  pinkshift({ on() {}, registerVirtualModel() {}, registerCommand(name: string, options: { handler: Function }) {
     if (name === "pinkshift") command = options.handler;
   } } as never);
   const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
