@@ -3,12 +3,12 @@ artifact: revision
 r: 4
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P1, P2]
-commit: null
+commit: e015c98a9f47a8ed9fab987dddbf4cd4bcc0f4af
 ---
 
 # R04 — Group and distinguish Pinkshift models
@@ -46,3 +46,5 @@ commit: null
   - Answer: “yes to all” — confirmed. Group the distinctly named Pinkshift models where Pi allows, preserving manual selections.
 
 ## Recorded
+
+- R04.1 applied: Pi’s native picker groups distinct names under a collision-safe Pinkshift namespace. Scoped entries use configured providers only. Reselect the new model IDs after upgrading; dynamic IDs are available after session binding, not guaranteed during CLI startup. Manual QA remains pending.
