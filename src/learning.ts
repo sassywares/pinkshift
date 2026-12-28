@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { TaskKey } from "./capabilities.js";
 
 export type Assessment = "simple" | "complex" | "ambiguous";
 export const CAPS = { calls: 3, dollars: 0.01, perCall: 0.002, latencyMs: 800, textChars: 1200, cache: 64 };
@@ -19,6 +20,15 @@ export function localAssessment(text: string): Assessment {
   if (/\b(?:architect|refactor|debug|migrat|security|complex|implement|investigate)\w*\b/i.test(text) || text.length > 1500) return "complex";
   if (/\b(?:explain|summari[sz]e|rename|format|hello|what is)\b/i.test(text) || text.length < 35) return "simple";
   return "ambiguous";
+}
+
+export async function openDatabase(path: string) {
+  if (typeof (globalThis as any).Bun !== "undefined") {
+    const { Database } = await import("bun:sqlite");
+    return new Database(path);
+  }
+  const { DatabaseSync } = await import("node:sqlite");
+  return new DatabaseSync(path);
 }
 
 export class RouterLearning {
@@ -65,17 +75,11 @@ export class RouterLearning {
   private async open() {
       if (!this.db) {
         mkdirSync(this.directory, { recursive: true, mode: 0o700 });
-        if (typeof (globalThis as any).Bun !== "undefined") {
-          const { Database } = await import("bun:sqlite");
-          this.db = new Database(join(this.directory, "learning.db"));
-        } else {
-          const { DatabaseSync } = await import("node:sqlite");
-          this.db = new DatabaseSync(join(this.directory, "learning.db"));
-        }
+        this.db = await openDatabase(join(this.directory, "learning.db"));
         this.db.exec("PRAGMA busy_timeout=100; CREATE TABLE IF NOT EXISTS observations (project TEXT NOT NULL, model TEXT NOT NULL, assessment TEXT NOT NULL, outcome TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY(project, model, assessment, outcome))");
       }
   }
-  async evidence(models: string[], assessment: Assessment): Promise<Map<string, number>> {
+  async evidence(models: string[], assessment: TaskKey): Promise<Map<string, number>> {
     const scores = new Map<string, number>();
     try {
       await this.open();
@@ -93,7 +97,7 @@ export class RouterLearning {
     } catch { counters.storageFailures++; }
     return scores;
   }
-  async observe(model: string, assessment: Assessment, outcome: "success" | "failure" | "validated-good" | "validated-bad") {
+  async observe(model: string, assessment: TaskKey, outcome: "success" | "failure" | "validated-good" | "validated-bad") {
     try {
       await this.open();
       this.db.prepare("INSERT INTO observations VALUES (?, ?, ?, ?, 1) ON CONFLICT(project, model, assessment, outcome) DO UPDATE SET n=n+1").run(this.projectHash, hash(model), assessment, outcome);
@@ -101,10 +105,4 @@ export class RouterLearning {
       return true;
     } catch { counters.storageFailures++; return false; }
   }
-}
-
-export function capabilityScore(model: { id: string; reasoning: boolean; cost: { input: number; output: number } }, task: Assessment): number {
-  const strong = model.reasoning || /(?:opus|pro|ultra|large|reason|gpt-5)/i.test(model.id);
-  const cheap = /(?:mini|small|flash|haiku|nano)/i.test(model.id);
-  return (task === "complex" ? Number(strong) * 10 - Number(cheap) * 3 : Number(cheap) * 5) - Math.min(5, (model.cost?.input ?? 0) + (model.cost?.output ?? 0)) / 10;
 }

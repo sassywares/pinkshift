@@ -1,0 +1,132 @@
+{
+  "schema": 1,
+  "version": 1,
+  "sources": {
+    "codex": "https://developers.openai.com/codex/models",
+    "registry": "https://raw.githubusercontent.com/openai/codex/main/codex-rs/models-manager/models.json",
+    "astra": "https://openai.com/index/introducing-gpt-6-3-astra/"
+  },
+  "models": [
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6.3-astra",
+      "general": "demanding",
+      "coding": "demanding",
+      "visual": null,
+      "fast": false,
+      "source": "codex",
+      "benchmarks": [
+        {
+          "name": "Terminal-Bench 4.1",
+          "percent": 67.3,
+          "source": "astra"
+        },
+        {
+          "name": "FrontierCode-AA 2.0",
+          "percent": 48.4,
+          "source": "astra"
+        }
+      ]
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6.2-sol",
+      "general": "everyday",
+      "coding": "everyday",
+      "visual": null,
+      "fast": true,
+      "source": "codex",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6.2-astra",
+      "general": "demanding",
+      "coding": "demanding",
+      "visual": null,
+      "fast": false,
+      "source": "codex",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6-astra",
+      "general": "demanding",
+      "coding": "demanding",
+      "visual": null,
+      "fast": false,
+      "source": "codex",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6.1-sol",
+      "general": "everyday",
+      "coding": "everyday",
+      "visual": null,
+      "fast": false,
+      "source": "registry",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6.1-terra",
+      "general": "everyday",
+      "coding": null,
+      "visual": "demanding",
+      "fast": false,
+      "source": "codex",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6-sol",
+      "general": "everyday",
+      "coding": "everyday",
+      "visual": null,
+      "fast": false,
+      "source": "registry",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-6-luna",
+      "general": "routine",
+      "coding": "routine",
+      "visual": null,
+      "fast": true,
+      "source": "codex",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-5.6-sol",
+      "general": "everyday",
+      "coding": "everyday",
+      "visual": null,
+      "fast": false,
+      "source": "registry",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-5.6-terra",
+      "general": null,
+      "coding": "everyday",
+      "visual": null,
+      "fast": false,
+      "source": "registry",
+      "benchmarks": []
+    },
+    {
+      "provider": "openai-codex",
+      "id": "gpt-5.6-luna",
+      "general": "routine",
+      "coding": null,
+      "visual": null,
+      "fast": true,
+      "source": "registry",
+      "benchmarks": []
+    }
+  ]
+}

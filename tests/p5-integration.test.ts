@@ -95,7 +95,7 @@ test("real routes share a root budget, narrow scope, reject pins, and defer clea
     const handlers = new Map<string, Function>();
     const routes = new Map<string, Function>();
     const a = { provider: "a", id: "small", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: false };
-    const imageModel = { ...a, id: "image", input: ["text", "image"] };
+    const imageModel = { ...a, id: "image", input: ["text", "image"], contextWindow: 90000 };
     const b = { ...a, provider: "b" };
     let calls = 0;
     const registry = { getAll: () => [a, imageModel, b], getAvailable: () => [a, imageModel, b], hasConfiguredAuth: () => true,

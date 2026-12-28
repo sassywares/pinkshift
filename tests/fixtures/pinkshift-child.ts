@@ -13,7 +13,9 @@ export default function fixture(pi: ExtensionAPI) {
   pi.registerProvider(provider, {
     api: "openai-completions", baseUrl: "https://invalid.invalid", apiKey: "fixture-only",
     models: ["small", "large", "auto"].map(id => ({ id, name: id, reasoning: id !== "auto", input: ["text"],
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 100000, maxTokens: 4096 })),
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      // Uncatalogued peers break ties by window, never by labels such as small/large.
+      contextWindow: id === (parent ? "large" : "small") ? 110000 : 100000, maxTokens: 4096 })),
     streamSimple(model, _messages, options) {
       record({ model: model.id, thinking: options?.reasoning, providers: context?.providers,
         budget: context?.budgetHandle, selected: context?.launch?.provider });

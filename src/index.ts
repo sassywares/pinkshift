@@ -9,7 +9,10 @@ import { estimateTokens, getAgentDir, type ExtensionAPI, type ExtensionContext }
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { chooseProviders } from "./enrollment.js";
 import { createModelPicker, type Router } from "./models.js";
-import { CAPS, counters, capabilityScore, RouterLearning, workloadLimits, type Assessment } from "./learning.js";
+import { CAPS, counters, RouterLearning, workloadLimits } from "./learning.js";
+import { assessTask, type TaskKey } from "./capabilities.js";
+import { explainRanking, rankCandidates } from "./ranking.js";
+import { CatalogRefresh, type CatalogFetch } from "./catalog-refresh.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
 function providersFile(path: string, label: string): string[] | undefined {
@@ -40,8 +43,10 @@ function restrictions(cwd: string) {
 function enrollmentPath() { return join(getAgentDir(), "pinkshift", "config.json"); }
 
 /** Opt-in host boundary. Hold a lease until each foreground or background child exits. */
-export function createRoutingHost(env: Record<string, string | undefined> = process.env, directory = tmpdir()) {
+export function createRoutingHost(env: Record<string, string | undefined> = process.env, directory = tmpdir(),
+  request: CatalogFetch | undefined = env === process.env ? globalThis.fetch : undefined) {
   const inherited = readDelegationContext(env);
+  let refresh: CatalogRefresh | undefined;
   let handle: BudgetHandle | undefined;
   if (inherited) {
     try {
@@ -55,6 +60,12 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
   const cleanup = () => { if (closing && !leases && handle && !inherited && cleanupBudget(handle)) handle = undefined; };
   return {
     inherited,
+    catalog() {
+      const offline = inherited || closing || env.PI_OFFLINE || process.env.PI_OFFLINE;
+      refresh ??= new CatalogRefresh(join(getAgentDir(), "pinkshift"), offline ? undefined : request);
+      return refresh.snapshot();
+    },
+    stopRefresh() { refresh?.stop(); refresh = undefined; },
     setScope(providers: string[], cwd: string, general: boolean, model?: ExtensionContext["model"]) { scope = { providers, cwd, general, model }; },
     budget(workload = "") {
       if (closing) return undefined;
@@ -83,7 +94,7 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
       const release = this.hold()!;
       return { ...prepared, scope: scope.general ? undefined : scope.providers[0], release };
     },
-    close() { closing = true; cleanup(); },
+    close() { closing = true; this.stopRefresh(); cleanup(); },
   };
 }
 
@@ -138,6 +149,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     });
   }
   pi.on("session_start", async (_event, ctx) => {
+    host.stopRefresh();
     current = ctx;
     const { modelRegistry } = ctx;
     resetSelection();
@@ -148,6 +160,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     refreshModels(modelRegistry);
   });
   pi.on("model_select", (event, ctx) => {
+    host.stopRefresh();
     if (requiredLaunch() && !selectedLaunch(ctx, event.model)) {
       ctx.abort();
       console.error(refusal);
@@ -165,7 +178,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     picker.clear(ctx.modelRegistry);
   });
   const learners = new Map<string, RouterLearning>();
-  let lastRoute: { learner: RouterLearning; model: string; assessment: Assessment } | undefined;
+  let lastRoute: { learner: RouterLearning; model: string; assessment: TaskKey } | undefined;
   let feedbackRoute: typeof lastRoute;
   let inRun = false;
   pi.registerCommand("pinkshift", {
@@ -271,8 +284,9 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
               target.provider !== pin.provider || target.id !== pin.model)) {
             throw new Error(`Pinkshift: delegated pin ${pin.provider}/${pin.model} is unavailable or outside provider scope`);
           }
-          const hasImage = request.messages.some((message) =>
-            Array.isArray(message.content) && message.content.some((part) => part.type === "image"));
+          const includesImage = (message: typeof request.messages[number]) =>
+            Array.isArray(message.content) && message.content.some((part) => part.type === "image");
+          const hasImage = request.messages.some(includesImage);
           // Combine Pi's transcript estimate with the most recent measured usage; either can
           // exceed the other after model switches, compaction, or unusually token-dense text.
           const estimated = request.messages.reduce((sum, message) => sum + estimateTokens(message), 0);
@@ -327,6 +341,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             const thinkingLevel = pin.thinkingLevel ?? pi.getSettings().modelThinkingLevels?.[`${target.provider}/${target.id}`] ?? request.thinkingLevel;
             return { model: target, thinkingLevel: clampThinkingLevel(target, thinkingLevel) };
           }
+          const snapshot = host.catalog();
           let learner = learners.get(routeCtx.cwd);
           if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd, true); learners.set(routeCtx.cwd, learner); }
           const user = request.messages.findLast((message) => message.role === "user");
@@ -387,16 +402,23 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
               }
             } finally { clearTimeout(timer); release(); }
           });
-          const evidence = await learner.evidence(candidates.map((item) => `${item.provider}/${item.id}`), assessment);
-          // Preserve affinity within a turn, but allow new tasks to use learned evidence.
-          const model = (request.reason === "direct" ? undefined : previous) ?? candidates.sort((a, b) =>
-            (request.reason === "retry" ? Number(unhealthy.has(`${a.provider}/${a.id}`)) - Number(unhealthy.has(`${b.provider}/${b.id}`)) : 0) ||
-            capabilityScore(b, assessment) - capabilityScore(a, assessment) + 10 * ((evidence.get(`${b.provider}/${b.id}`) ?? 0) - (evidence.get(`${a.provider}/${a.id}`) ?? 0)) || b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
-          lastRoute = inRun ? { learner, model: `${model.provider}/${model.id}`, assessment } : undefined;
+          const visualTask = !!user && includesImage(user);
+          const task = assessTask(text, assessment, visualTask);
+          const evidence = await learner.evidence(candidates.map((item) => `${item.provider}/${item.id}`), task.key);
+          // Retry health takes precedence over quality; retain eligible affinity as before.
+          const retained = request.reason === "direct" ? undefined : previous;
+          const healthy = !retained && request.reason === "retry"
+            ? candidates.filter(item => !unhealthy.has(`${item.provider}/${item.id}`)) : [];
+          const available = healthy.length ? healthy : candidates;
+          // Pi 1.11 exposes no per-model subscription balance. Never infer it from rates or usage.
+          const ranking = rankCandidates(available, task, snapshot, evidence, input);
+          const model = retained ?? ranking.best.model;
+          lastRoute = inRun ? { learner, model: `${model.provider}/${model.id}`, assessment: task.key } : undefined;
           const thinkingLevel = clampThinkingLevel(model, model === previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel);
           // A selection or session change during assessment supersedes this display.
           if (epoch !== selectionEpoch) return { model, thinkingLevel };
-          const excluded = catalog.filter(item => item.api !== "pi-virtual" && !candidates.includes(item)).map(item => {
+          const excluded = catalog.filter(item => item.api !== "pi-virtual" && !available.includes(item)).map(item => {
+            if (candidates.includes(item)) return `${item.provider}/${item.id} (unhealthy after transient retries)`;
             const reasons = [];
             if (!scopedProviders.includes(item.provider)) reasons.push("outside provider scope");
             else if (!routeCtx.modelRegistry.hasConfiguredAuth(item)) reasons.push("no configured authentication");
@@ -404,7 +426,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + Math.max(16384, item.maxTokens, Math.ceil(input * 0.2)) >= item.contextWindow) reasons.push("context fit");
             return `${item.provider}/${item.id} (${reasons.join(", ")})`;
           });
-          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${model === previous && request.reason !== "direct" ? "continuity" : `ranked for ${assessment} task using capability and learned evidence`}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${candidates.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
+          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${explainRanking(ranking, model, !!retained)}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${available.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
           publish({ scope: general ? "general" : "provider", virtualProvider, virtualModel, provider: model.provider, model: model.id, thinkingLevel });
           return { model, thinkingLevel };
         },

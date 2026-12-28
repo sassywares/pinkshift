@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "files": ["src", "catalog", "docs/*.md"],
   "scripts": { "test": "bun test" },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.11.0",

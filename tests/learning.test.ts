@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { CAPS, counters, RouterLearning, capabilityScore } from "../src/learning.js";
+import { CAPS, counters, RouterLearning } from "../src/learning.js";
 
 test("local fallback, reuse, bounded calls and aggregate storage", async () => {
   mkdirSync("/tmp/sassywares/scratch", { recursive: true });
@@ -23,7 +23,9 @@ test("local fallback, reuse, bounded calls and aggregate storage", async () => {
     expect(db.includes(Buffer.from("provider/model"))).toBe(false);
     const reopened = new RouterLearning(dir, "/private/project");
     expect((await reopened.evidence(["provider/model"], "complex")).get("provider/model")).toBeCloseTo(2 / 11);
-    expect(capabilityScore({ id: "pro", reasoning: true, cost: { input: 1, output: 1 } }, "complex")).toBeGreaterThan(capabilityScore({ id: "mini", reasoning: false, cost: { input: 1, output: 1 } }, "complex"));
+    expect((await reopened.evidence(["provider/model"], "coding:complex")).get("provider/model")).toBe(0);
+    await reopened.observe("provider/model", "coding:complex", "validated-bad");
+    expect((await router.evidence(["provider/model"], "coding:complex")).get("provider/model")).toBeCloseTo(-2 / 11);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

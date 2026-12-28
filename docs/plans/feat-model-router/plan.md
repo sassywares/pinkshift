@@ -55,6 +55,8 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 - D22: Pinkshift is opt-in. Register Auto models without changing the current model, default provider, spending behavior or existing configuration. No first-run prompt or automatic enrollment. Routing begins only when the user selects Auto (user selected A).
 
+- D23: Use task-specific capability evidence for each provider/model, combining a curated baseline, verified external benchmarks and local outcomes. Never infer quality solely from price, version or reasoning support. Among eligible models, meet task quality requirements first, then weigh cost, speed and subscription capacity. If no model is proven to qualify, choose the best eligible candidate quietly and explain uncertainty in `/pinkshift explain`; permissions, pins, compatibility and safe fit remain mandatory. Bundle the catalog and periodically check for verified updates in the background. Never wait on a download to route. Cache the last known good version and request the same catalog for everyone without sending prompts, provider configuration, credentials or usage history. (R11, user confirmed)
+
 ## Constraints
 
 - Evaluate frequently, switch sparingly. Account for context growth after moving to a larger window before routing back to a smaller one. Compaction is acceptable, but switch frequency alone does not protect context continuity (user-directed, 272K → 1M → 272K example).
@@ -152,7 +154,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 **Work (vertical):**
 - Implement reusable assessments, a local fallback, scoped provider permissions, aggregate observations and benchmark-derived limits. Separate operational outcomes from validated quality. Measure overhead under cold start and a million synthetic observations.
 
-**Done when:** Routing works without prior data or a classifier. At exhausted budget the session continues locally; prompt size does not grow with historical run count. Accept `/pinkshift feedback good` and `/pinkshift feedback bad` alongside `explain`, replacing the standalone command without changing what can be rated or how ratings are stored. (R10)
+**Done when:** Routing works without prior data or a classifier. At exhausted budget the session continues locally; prompt size does not grow with historical run count. Accept `/pinkshift feedback good` and `/pinkshift feedback bad` alongside `explain`, replacing the standalone command without changing what can be rated or how ratings are stored. (R10) Demonstrate quality-first selection on a fresh install, best-available fallback when evidence is insufficient, and uninterrupted local routing when catalog updates are unavailable or invalid. (R11)
 
 #### QA — P4 (Manual)
 
@@ -194,3 +196,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R08](revisions/R08-compact-model-ids.md) | 2026-12-28 | amend | P1, P2 | Use compact matching picker IDs and names | applied |
 | [R09](revisions/R09-enrollment-copy.md) | 2026-12-28 | amend | P2 | Clarify general vs provider-scoped enrollment in the checklist | applied |
 | [R10](revisions/R10-feedback-subcommand.md) | 2026-12-28 | amend | P4 | Consolidate feedback under /pinkshift | applied |
+| [R11](revisions/R11-capability-evidence.md) | 2026-12-28 | gap, amend | P4 | Rank by task quality with a bundled and refreshable capability catalog | open |

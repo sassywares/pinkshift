@@ -4,10 +4,12 @@ Run from the repository root with Bun and Node 24 (Pi 1.11.0's Node runtime); no
 
 ```sh
 mkdir -p /tmp/sassywares/scratch
-timeout 120 bun test tests/learning.test.ts tests/p1-sdk.test.ts
+PI_OFFLINE=1 timeout 120 bun test tests/learning.test.ts tests/catalog.test.ts tests/catalog-refresh.test.ts tests/capabilities.test.ts tests/ranking.test.ts tests/p1-sdk.test.ts
 timeout 120 bun build src/learning.ts --target=node --outfile=/tmp/sassywares/scratch/p4-learning.mjs
 timeout 180 node tests/p4-benchmark.mjs file:///tmp/sassywares/scratch/p4-learning.mjs
 ```
+
+The R11 tests use the installed Pi 1.11 Codex model metadata with fake authentication and no provider dispatch. Fresh public `user` requests cover a greeting → GPT-6 Luna, payment-race investigation → GPT-6.3 Astra, and reduced/unknown pools → quiet best-eligible fallback with uncertainty on demand. A separate previous-route assertion preserves existing continuity. Synthetic explicit validations can qualify a previously uncovered model for coding without changing greeting evidence. Refresh tests inject responses for slow, unavailable, redirected, invalid, stale and newer snapshots, including a delayed owner racing another process. A registered-route transport spy verifies discovery, manual selection, denial, delegated and offline paths stay silent, eligible Auto returns before a pending request resolves, and shutdown aborts it. No test contacts the publication URL. These checks exercise policy and plumbing, not model quality, external benchmark replication or live catalog availability. See [catalog evidence and limits](catalog.md).
 
 The Node benchmark uses `node:sqlite`, checks an actual learner write and reopened read, then inserts one million synthetic observations as SQLite upserts in a transaction into two aggregate rows. Project and model hashes are computed once before timing the seed loop. A fresh learner reads the persisted validated-quality evidence; the test asserts the count and score. This is not a million learner API calls or a million distinct keys. The temporary database is removed afterwards. The fake classifier test covers failure and subsequent new-task classification; the benchmark covers normal classification, exact and follow-up reuse, new tasks and exhaustion. SDK regressions use fake models. This is automated partial evidence for P4-Q1, not a completed manual QA sign-off.
 

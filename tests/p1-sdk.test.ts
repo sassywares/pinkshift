@@ -26,13 +26,20 @@ afterEach(async () => {
   while (cleanups.length) await cleanups.pop()!();
 });
 
+function setEnv(key: string, value: string) {
+  const previous = process.env[key];
+  process.env[key] = value;
+  cleanups.push(async () => {
+    if (previous === undefined) delete process.env[key]; else process.env[key] = previous;
+  });
+}
+
 async function scratchDir(existingDir?: string) {
   await mkdir(scratch, { recursive: true });
   const dir = existingDir ?? await mkdtemp(join(scratch, "pinkshift-sdk-"));
   if (!existingDir) cleanups.push(() => rm(dir, { recursive: true, force: true }));
-  const priorAgentDir = process.env.PI_CODING_AGENT_DIR;
-  process.env.PI_CODING_AGENT_DIR = dir;
-  cleanups.push(async () => { if (priorAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = priorAgentDir; });
+  setEnv("PI_OFFLINE", "1");
+  setEnv("PI_CODING_AGENT_DIR", dir);
   return dir;
 }
 
@@ -118,6 +125,56 @@ function autoModel(runtime: ModelRuntime) {
   expect(auto?.api).toBe("pi-virtual");
   return auto!;
 }
+
+test("fresh public Auto routes distinguish all 11 Pi Codex entries, explain quietly, and keep affinity", async () => {
+  const dir = await scratchDir();
+  // Pi's shipped data only: no credentials, provider initialization, or model requests.
+  const file = resolve(import.meta.dir, "../node_modules/@earendil-works/pi-ai/dist/providers/data/openai-codex.json");
+  const installed = Object.values(JSON.parse(await readFile(file, "utf8"))["openai-codex-responses"]) as any[];
+  expect(installed).toHaveLength(11);
+  let models = installed;
+  const registry = { getAll: () => models, getAvailable: () => models, hasConfiguredAuth: () => true };
+  const handlers = new Map<string, Function>();
+  const notices: string[] = [];
+  let route!: Function, command!: Function;
+  pinkshift({ on: (name: string, f: Function) => handlers.set(name, f),
+    registerCommand: (_: string, c: any) => { command = c.handler; }, unregisterVirtualModel() {},
+    registerVirtualModel: (m: any) => { if (m.id === "pinkshift-openai-codex") route = m.route; },
+  } as never);
+  const ctx = { cwd: dir, modelRegistry: registry, ui: { notify: (s: string) => notices.push(s) } };
+  await handlers.get("session_start")!({}, ctx);
+  const run = (text: string, previous?: unknown) => route({ reason: "user", previous, thinkingLevel: "high",
+    messages: [{ role: "user", content: [{ type: "text", text }], timestamp: 0 }] }, ctx);
+  const race = "Investigate a race in a multi-process job queue. A worker can crash after a payment succeeds but before acknowledgement. Design a recovery protocol that prevents duplicate charges, give a counterexample to a naive solution, and specify a deterministic concurrency test.";
+  const greeting = await run("Hello!");
+  expect(greeting.model.id).toBe("gpt-6-luna");
+  expect((await run(race)).model.id).toBe("gpt-6.3-astra");
+  expect(notices).toEqual([]);
+  await command("explain", ctx);
+  expect(notices[0]).toContain("demanding coding");
+  expect(notices[0]).toContain("remaining subscription capacity unknown");
+  expect(notices[0]).toContain("Terminal-Bench 4.1 67.3%");
+  expect(notices.pop()).not.toContain("payment");
+  expect((await run(race, greeting)).model).toBe(greeting.model);
+  await command("explain", ctx);
+  expect(notices.pop()).toContain("continuity");
+  models = installed.filter(model => ["gpt-6-luna", "gpt-6.2-sol"].includes(model.id));
+  expect((await run(race)).model.id).toBe("gpt-6.2-sol");
+  expect(notices).toEqual([]);
+  await command("explain", ctx);
+  expect(notices.pop()).toContain("quality uncertain: no proven match; best eligible fallback");
+  models = [{ ...greeting.model, id: "unlisted" }];
+  expect((await run(race)).model.id).toBe("unlisted");
+  await command("explain", ctx);
+  expect(notices[0]).toContain("no catalog coverage");
+  expect(notices.pop()).toContain("quality uncertain");
+  const learner = new RouterLearning(join(dir, "pinkshift"), dir);
+  for (let i = 0; i < 10; i++) await learner.observe("openai-codex/unlisted", "coding:complex", "validated-good");
+  models = [...installed, ...models];
+  expect((await run(race)).model.id).toBe("unlisted");
+  expect((await run("Hello!")).model.id).toBe("gpt-6-luna");
+  await handlers.get("session_shutdown")!({}, ctx);
+});
 
 describe("F6 route classifier integration", () => {
   test("classifier errors and timeouts fall back without blocking a new task", async () => {
@@ -494,8 +551,9 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
   test("retry bounds, transient failover, and tool-bearing retries use public route shapes", async () => {
     const f = await fixture(false);
     const handlers = new Map<string, Function>();
-    let route!: Function;
-    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+    let route!: Function, command!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler),
+      registerCommand: (_: string, options: any) => { command = options.handler; },
       registerVirtualModel: (model: { id: string; route: Function }) => { if (model.id === scopedId) route = model.route; } } as never);
     const smallModel = f.runtime.getModel(provider, small)!;
     const largeModel = f.runtime.getModel(provider, large)!;
@@ -509,6 +567,9 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await handlers.get("before_agent_start")!();
     expect((await route(request, ctx)).model.id).toBe(large);
     expect((await route(request, ctx)).model.id).toBe(small);
+    const notices: string[] = [];
+    await command("explain", { ui: { notify: (message: string) => notices.push(message) } });
+    expect(notices[0]).toContain(`available candidates: ${provider}/${small}. Excluded: ${provider}/${large} (unhealthy after transient retries)`);
     expect((await route(request, ctx)).model.id).toBe(small);
     await expect(route(request, ctx)).rejects.toThrow("recovery limit");
     await handlers.get("before_agent_start")!();
