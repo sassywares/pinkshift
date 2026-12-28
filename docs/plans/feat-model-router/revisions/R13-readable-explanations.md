@@ -3,12 +3,12 @@ artifact: revision
 r: 13
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P4, P5]
-commit: null
+commit: 9bb75c9506627c9926b99e547275ec40bd40e3b4
 ---
 
 # R13 — Make the routing explanation easy to scan
@@ -38,4 +38,6 @@ The user likes selection as tested. The request for subagent prompts is separate
   - Confirmed: Show the actual model, provider, effective thinking, task, decision and reason, uncertainty if applicable, fit, candidate counts and classifier summary, with a hint for the full command. Group full diagnostics under decision, capability evidence, continuity, context, candidates by provider, exclusions and classifier. Use Pi theme colors with muted secondary information, aligned labels and spacing. No model-selection changes.
 
 ## Recorded
+
+- R13.1 applied: replaced D20’s single on-demand explanation with `/pinkshift explain` (compact) and `/pinkshift explain full` (grouped diagnostics), and amended P4 and P5 acceptance criteria. Both report the same route snapshot with theme support and narrow-width formatting. R06 footer, quiet operation and model selection are unchanged. Full offline suite: 116 passed, 0 skipped. Manual QA pending.
 
