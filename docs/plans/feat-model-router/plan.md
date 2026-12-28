@@ -49,7 +49,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 - D19: Pinkshift owns `pinkshift/config.json` and `pinkshift/learning.db` under Pi’s resolved agent directory (default `~/.pi/agent/`). `/pinkshift` manages global enrollment interactively; users may also edit the JSON. Optional `.pi/pinkshift.json` restricts the project. Both configs use a `providers` array. General Auto intersects enrollment with project restrictions; provider-specific Auto needs no enrollment but respects project restrictions. Do not depend on `.sassywares/config.yaml` or write Pi’s `settings.json` (user confirmed).
 
-- D20: Keep normal routing quiet and make explanations available on demand through `/pinkshift` (selection rationale, excluded alternatives, context fit, classification overhead and provider availability). In the integrated footer use `auto (provider/model) • thinking` with the actual routed provider, model and effective thinking level, e.g. `auto (openai-codex/gpt-6.3-astra) • high`. Use one literal space after `auto`, a slash inside parentheses and the bullet `•`, not a middle dot. No unsolicited routine routing messages (user selected C and specified the format).
+- D20: Keep routine routing quiet. Show rationale, exclusions, fit, overhead and availability on demand via `/pinkshift explain`. In the compatible Usage footer show `pinkshift (provider/model) • thinking` for general and `pinkshift/provider (model) • thinking` for provider-specific selection. Use the actual physical route, effective level, literal spaces and bullet shown. The sassy-pi-extensions Usage integration is authorized (R06).
 
 - D21: Pinkshift exposes structured routing information and never takes footer ownership. A compatible Usage extension renders D20's integrated label. Without Usage, leave Pi’s native rendering intact; do not require or install a companion extension (user selected B).
 
@@ -178,7 +178,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 | ID | Check | Mode | Status | Notes |
 |---|---|---|---|---|
 | P5-Q1 | Dispatch twenty synthetic children with a shared limit and an excluded pinned provider. Confirm the aggregate stays within the limit and the conflicting child never dispatches. | Manual | Pending | |
-| P5-Q2 | With a compatible usage footer, route a fake reasoning request through Auto. Verify `auto (provider/model) • high` appears once with the actual physical route and no routine notification. Check that `/pinkshift` explains the decision on demand and manual selection restores the standard model label. | Manual | Pending | |
+| P5-Q2 | Use the Usage footer with fake reasoning routes. Verify `pinkshift (openai-codex/gpt-6.3-astra) • high` for general and `pinkshift/deepseek (deepseek-flash) • medium` for scoped, once each without a routine notification. Check `/pinkshift explain` and verify manual selection restores the standard label. | Manual | Pending | |
 
 ## Revisions
 
@@ -189,3 +189,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R03](revisions/R03-provider-multiselect.md) | 2026-12-28 | amend | P2 | Select configured providers with Space and save with Enter | applied |
 | [R04](revisions/R04-model-picker.md) | 2026-12-28 | amend | P1, P2 | Group distinct Pinkshift model names | applied |
 | [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | applied |
+| [R06](revisions/R06-route-footer.md) | 2026-12-28 | amend | P5 | Render actual general and provider routes in Usage | open |

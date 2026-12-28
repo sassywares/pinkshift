@@ -86,22 +86,39 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
 
 export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) {
   let explanation: string | undefined;
-  const publish = (selection: { provider: string; model: string; thinkingLevel: string } | null) => {
+  let selectionEpoch = 0;
+  const publish = (selection: {
+    scope: "general" | "provider";
+    virtualProvider: string;
+    virtualModel: string;
+    provider: string;
+    model: string;
+    thinkingLevel: ExtensionContext["thinkingLevel"];
+  } | null) => {
     try { pi.events?.emit("pinkshift:selection", selection); } catch { /* optional consumers cannot disrupt routing */ }
+  };
+  const resetSelection = () => {
+    selectionEpoch++;
+    if (explanation) publish(null);
+    explanation = undefined;
   };
   const picker = createModelPicker(pi);
   pi.on("session_start", async (_event, { modelRegistry }) => {
+    resetSelection();
     // An unprimed Pi runtime can have a catalog but no availability snapshot.
     if (!modelRegistry.getAvailable().some(model => model.api !== "pi-virtual") && modelRegistry.refresh) {
       try { await modelRegistry.refresh(); } catch { /* use only the available snapshot */ }
     }
     refreshModels(modelRegistry);
   });
-  pi.on("model_select", (event, ctx) => {
+  pi.on("model_select", (_event, ctx) => {
+    resetSelection();
     refreshModels(ctx.modelRegistry);
-    if (!picker.owns(ctx.modelRegistry, event.model)) { explanation = undefined; publish(null); }
   });
+  pi.on("thinking_level_select", resetSelection);
+  pi.on("session_tree", resetSelection);
   pi.on("session_shutdown", (_event, ctx) => {
+    resetSelection();
     host.close();
     picker.clear(ctx.modelRegistry);
   });
@@ -171,12 +188,13 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
   });
   pi.on("agent_settled", async () => { inRun = false; lastRoute = undefined; lastTurnFailed = false; resetRecovery(); });
   function refreshModels(registry: ExtensionContext["modelRegistry"]) {
-    return picker.refresh(registry, scope => {
+    return picker.refresh(registry, (scope, virtualProvider, virtualModel) => {
       const general = scope === undefined;
       const provider = scope ?? "pinkshift";
       return {
         thinkingLevels: ["off", "minimal", "low", "medium", "high", "xhigh"],
         async route(request, routeCtx) {
+          const epoch = selectionEpoch;
           const allowed = restrictions(routeCtx.cwd);
           const inherited = host.inherited;
           const enrolled = general ? providersFile(enrollmentPath(), "pinkshift/config.json") ?? [] : undefined;
@@ -312,6 +330,8 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             capabilityScore(b, assessment) - capabilityScore(a, assessment) + 10 * ((evidence.get(`${b.provider}/${b.id}`) ?? 0) - (evidence.get(`${a.provider}/${a.id}`) ?? 0)) || b.contextWindow - a.contextWindow || a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id))[0];
           lastRoute = inRun ? { learner, model: `${model.provider}/${model.id}`, assessment } : undefined;
           const thinkingLevel = clampThinkingLevel(model, model === previous && sticky?.thinkingLevel ? sticky.thinkingLevel : request.thinkingLevel);
+          // A selection or session change during assessment supersedes this display.
+          if (epoch !== selectionEpoch) return { model, thinkingLevel };
           const excluded = catalog.filter(item => item.api !== "pi-virtual" && !candidates.includes(item)).map(item => {
             const reasons = [];
             if (!scopedProviders.includes(item.provider)) reasons.push("outside provider scope");
@@ -321,7 +341,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             return `${item.provider}/${item.id} (${reasons.join(", ")})`;
           });
           explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${model === previous && request.reason !== "direct" ? "continuity" : `ranked for ${assessment} task using capability and learned evidence`}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${candidates.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
-          publish({ provider: model.provider, model: model.id, thinkingLevel });
+          publish({ scope: general ? "general" : "provider", virtualProvider, virtualModel, provider: model.provider, model: model.id, thinkingLevel });
           return { model, thinkingLevel };
         },
       };

@@ -1,12 +1,12 @@
 import { test, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, existsSync, rmSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pinkshift, { createRoutingHost, routingCaps as CAPS } from "../src/index.ts";
 import { DELEGATION_ENV } from "../src/delegation.ts";
 
 const scratch = "/tmp/sassywares/scratch";
 
-test("disposable Usage consumer renders one physical Auto label and clears on manual selection", async () => {
+test("publishes scoped physical selections and effective thinking quietly, clearing on switches and resets", async () => {
   mkdirSync(scratch, { recursive: true });
   const dir = mkdtempSync(join(scratch, "usage-"));
   const old = process.env.PI_CODING_AGENT_DIR;
@@ -16,16 +16,19 @@ test("disposable Usage consumer renders one physical Auto label and clears on ma
     const handlers = new Map<string, Function>();
     const commands = new Map<string, Function>();
     const routes = new Map<string, Function>();
-    const model = { provider: "fake", id: "reasoner", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
+    mkdirSync(join(dir, "pinkshift"));
+    writeFileSync(join(dir, "pinkshift", "config.json"), JSON.stringify({ providers: ["openai-codex"] }));
+    const model = { provider: "openai-codex", id: "gpt-6.3-astra", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     const excluded = { ...model, id: "tiny", contextWindow: 1000 };
-    const registry = { getAll: () => [model, excluded], getAvailable: () => [model, excluded], hasConfiguredAuth: () => true, getAvailableOfType: async () => [] };
+    const deepseek = { ...model, provider: "deepseek", id: "deepseek-flash", thinkingLevelMap: { high: null } };
+    const catalog = [model, excluded, deepseek];
+    const registry = { getAll: () => catalog, getAvailable: () => catalog, hasConfiguredAuth: () => true, getAvailableOfType: async () => [] };
     const notifications: string[] = [];
-    let label = "standard";
-    const events = { emit: (name: string, selection: any) => {
-      expect(name).toBe("pinkshift:selection");
-      label = selection ? `auto (${selection.provider}/${selection.model}) • ${selection.thinkingLevel}` : "standard";
+    const selections: unknown[] = [];
+    const events = { emit: (name: string, selection: unknown) => {
+      if (name === "pinkshift:selection") selections.push(selection);
     } };
-    pinkshift({ events, on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: (name: string, command: any) => commands.set(name, command.handler), registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route) } as never, host);
+    pinkshift({ events, on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: (name: string, command: any) => commands.set(name, command.handler), registerVirtualModel: (entry: any) => routes.set(entry.id, entry.route), unregisterVirtualModel: () => routes.clear() } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const command = commands.get("pinkshift")!;
     let enrollmentOpened = 0;
@@ -35,10 +38,15 @@ test("disposable Usage consumer renders one physical Auto label and clears on ma
     } };
     await command("explain", context);
     expect(notifications.pop()).toContain("No Pinkshift route");
-    const result = await routes.get("fake")!({ messages: [{ role: "user", content: "Solve this reasoning task" }], reason: "direct", thinkingLevel: "high" }, { cwd: dir, modelRegistry: registry });
-    expect(result.model).toBe(model);
-    expect(label).toBe("auto (fake/reasoner) • high");
-    expect(label.match(/auto/g)).toHaveLength(1);
+    const virtual = (id: string) => ({ provider: "pinkshift", id, api: "pi-virtual" });
+    const route = (id: string) => routes.get(id)!({
+      model: virtual(id), messages: [{ role: "user", content: "Solve this reasoning task" }], reason: "direct", thinkingLevel: "high",
+    }, { cwd: dir, modelRegistry: registry });
+    expect(await route("general")).toEqual({ model, thinkingLevel: "high" });
+    expect(selections).toEqual([{
+      scope: "general", virtualProvider: "pinkshift", virtualModel: "general",
+      provider: "openai-codex", model: "gpt-6.3-astra", thinkingLevel: "high",
+    }]);
     expect(notifications).toEqual([]);
     await command("", context);
     await command("enroll", context);
@@ -48,13 +56,28 @@ test("disposable Usage consumer renders one physical Auto label and clears on ma
     expect(notifications.pop()).toContain("Use /pinkshift");
     expect(enrollmentOpened).toBe(2);
     await command("explain", context);
-    expect(notifications[0]).toContain("Selected fake/reasoner");
+    expect(notifications[0]).toContain("Selected openai-codex/gpt-6.3-astra");
     expect(notifications[0]).toContain("tiny (context fit)");
     expect(notifications[0]).toContain("Classifier overhead:");
-    await handlers.get("model_select")!({ model }, { modelRegistry: registry });
-    expect(label).toBe("standard");
-    await command("explain", context);
-    expect(notifications.at(-1)).toContain("No Pinkshift route");
+    notifications.length = 0;
+    selections.length = 0;
+    await handlers.get("model_select")!({ model: virtual("deepseek") }, context);
+    expect(selections.splice(0)).toEqual([null]);
+    for (const reset of ["model_select", "thinking_level_select", "session_tree", "session_shutdown"]) {
+      expect(await route("deepseek")).toEqual({ model: deepseek, thinkingLevel: "medium" });
+      expect(selections.splice(0)).toEqual([{
+        scope: "provider", virtualProvider: "pinkshift", virtualModel: "deepseek",
+        provider: "deepseek", model: "deepseek-flash", thinkingLevel: "medium",
+      }]);
+      const pending = route("deepseek");
+      await handlers.get(reset)!(reset === "model_select" ? { model } : {}, context);
+      await pending;
+      expect(selections.splice(0)).toEqual([null]);
+      expect(notifications).toEqual([]);
+      await command("explain", context);
+      expect(notifications.pop()).toContain("No Pinkshift route");
+      if (reset === "model_select") await handlers.get(reset)!({ model: virtual("deepseek") }, context);
+    }
   } finally {
     host.close();
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = old;

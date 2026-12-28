@@ -48,7 +48,7 @@ export function createModelPicker(pi: ExtensionAPI) {
   function clear(registry: Registry) {
     for (const id of registered.keys()) remove(registry, id);
   }
-  function refresh(registry: Registry, router: (scope?: string) => Router) {
+  function refresh(registry: Registry, router: (scope: string | undefined, namespace: string, id: string) => Router) {
     // Capture availability before registration changes Pi's synchronous snapshot.
     const providers = configuredProviders(registry);
     const wanted = entries(registry, providers);
@@ -71,7 +71,7 @@ export function createModelPicker(pi: ExtensionAPI) {
     }
     for (const { id, name, scope } of wanted) {
       if (registered.get(id)?.name === name) continue;
-      pi.registerVirtualModel({ provider: namespace, id, name, ...router(scope) });
+      pi.registerVirtualModel({ provider: namespace, id, name, ...router(scope, namespace, id) });
       registered.set(id, { name, model: registry.find?.(namespace, id) });
     }
     return providers;
