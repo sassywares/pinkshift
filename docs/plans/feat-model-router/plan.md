@@ -17,7 +17,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 - D2: Prioritize quality while considering subscription capacity, cost, and speed together. Do not ask users to choose an optimization strategy (user-directed).
 - D3: Use hybrid model intelligence: ship initial capability knowledge, discover models automatically, and refine estimates using local outcomes. The router should work without prior runs (user selected C over curated-only or discovery-only).
 
-- D4: Offer provider-specific Auto for each configured provider. Selecting it limits automatic routing to that provider and does not require enrollment in general Auto. General Auto routes only among providers the user explicitly enrolls; configuring or authenticating a provider does not enroll it (user-directed refinement of C).
+- D4: Offer provider-specific Auto for each configured provider. Selecting it limits automatic routing to that provider and does not require enrollment in general Auto. General Auto routes only among providers the user explicitly enrolls; configuring or authenticating a provider does not enroll it (user-directed refinement of C). In the general Pinkshift picker, “configured” means explicitly checked in /pinkshift and still available in Pi, never all authenticated providers (R05).
 
 - D5: General Auto uses global user enrollment. A project may restrict that set but never expand it. Without project restrictions the global set applies; with restrictions only the intersection is eligible (user selected C).
 
@@ -188,3 +188,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R02](revisions/R02-estimated-spending.md) | 2026-12-28 | amend | P4, P5 | Reserve estimated costs across the agent tree and enforce admission limits | applied |
 | [R03](revisions/R03-provider-multiselect.md) | 2026-12-28 | amend | P2 | Select configured providers with Space and save with Enter | applied |
 | [R04](revisions/R04-model-picker.md) | 2026-12-28 | amend | P1, P2 | Group distinct Pinkshift model names | applied |
+| [R05](revisions/R05-general-eligibility.md) | 2026-12-28 | amend | P2 | Keep general routing opt-in | open |
