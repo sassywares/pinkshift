@@ -5,6 +5,7 @@ import { cleanupBudget, createBudget, reserveBudget, reconcileBudget, type Budge
 import { prepareDelegation, readDelegationContext, type ChildSelection } from "./delegation.js";
 import { estimateTokens, getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { chooseProviders } from "./enrollment.js";
 import { CAPS, counters, capabilityScore, RouterLearning, workloadLimits, type Assessment } from "./learning.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
@@ -99,25 +100,12 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
       const command = args.trim();
       if (command === "explain") { ctx.ui.notify(explanation ?? "No Pinkshift route to explain yet.", "info"); return; }
       if (command !== "" && command !== "enroll") { ctx.ui.notify("Use /pinkshift, /pinkshift enroll, or /pinkshift explain.", "error"); return; }
-      if (!ctx.hasUI) { ctx.ui.notify("Pinkshift enrollment requires interactive UI.", "error"); return; }
+      if (ctx.mode !== "tui") { ctx.ui.notify("Pinkshift enrollment requires Pi’s interactive terminal.", "error"); return; }
       try {
         const path = enrollmentPath();
         const initial = providersFile(path, "pinkshift/config.json");
-        const enrolled = new Set(initial ?? []);
-        const catalog = ctx.modelRegistry.getAll().filter((model) => model.api !== "pi-virtual");
-        const choices = [...new Set([...catalog.map((model) => model.provider), ...enrolled])].sort();
-        while (true) {
-          const options = choices.map((provider) => `${enrolled.has(provider) ? "[x]" : "[ ]"} ${provider}`);
-          const selected = await ctx.ui.select("Pinkshift: toggle providers, then Save (Escape cancels)", [...options, "Save"]);
-          if (selected === undefined) return;
-          if (selected === "Save") break;
-          const index = options.indexOf(selected);
-          if (index < 0) return;
-          const provider = choices[index];
-          if (enrolled.has(provider)) enrolled.delete(provider); else enrolled.add(provider);
-        }
-        const saved = [...enrolled].sort();
-        if (!await ctx.ui.confirm("Save Pinkshift enrollment?", saved.join(", ") || "No providers")) return;
+        const saved = await chooseProviders(ctx, initial);
+        if (saved === undefined) return;
         mkdirSync(join(getAgentDir(), "pinkshift"), { recursive: true });
         const lock = `${path}.lock`;
         try { mkdirSync(lock); } catch (error) {
@@ -130,7 +118,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
           }
           writeFileSync(path, JSON.stringify({ providers: saved }, null, 2) + "\n", { mode: 0o600 });
         } finally { rmdirSync(lock); }
-        ctx.ui.notify("Pinkshift enrollment saved.", "info");
+        ctx.ui.notify("You’re all set. Let’s get to work.", "info");
       } catch (error) { ctx.ui.notify(String(error), "error"); }
     },
   });

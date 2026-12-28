@@ -18,7 +18,7 @@ test("disposable Usage consumer renders one physical Auto label and clears on ma
     const routes = new Map<string, Function>();
     const model = { provider: "fake", id: "reasoner", api: "fake", input: ["text"], contextWindow: 100000, maxTokens: 1000, cost: { input: 0, output: 0 }, reasoning: true };
     const excluded = { ...model, id: "tiny", contextWindow: 1000 };
-    const registry = { getAll: () => [model, excluded], hasConfiguredAuth: () => true, getAvailableOfType: async () => [] };
+    const registry = { getAll: () => [model, excluded], getAvailable: () => [model, excluded], hasConfiguredAuth: () => true, getAvailableOfType: async () => [] };
     const notifications: string[] = [];
     let label = "standard";
     const events = { emit: (name: string, selection: any) => {
@@ -28,9 +28,10 @@ test("disposable Usage consumer renders one physical Auto label and clears on ma
     pinkshift({ events, on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: (name: string, command: any) => commands.set(name, command.handler), registerVirtualModel: (entry: any) => routes.set(entry.provider, entry.route) } as never, host);
     await handlers.get("session_start")!({}, { modelRegistry: registry });
     const command = commands.get("pinkshift")!;
-    const context = { hasUI: true, modelRegistry: registry, ui: {
+    let enrollmentOpened = 0;
+    const context = { mode: "tui", hasUI: true, modelRegistry: registry, ui: {
       notify: (message: string) => notifications.push(message),
-      select: async () => undefined,
+      custom: async () => { enrollmentOpened++; return undefined; },
     } };
     await command("explain", context);
     expect(notifications.pop()).toContain("No Pinkshift route");
@@ -39,8 +40,6 @@ test("disposable Usage consumer renders one physical Auto label and clears on ma
     expect(label).toBe("auto (fake/reasoner) • high");
     expect(label.match(/auto/g)).toHaveLength(1);
     expect(notifications).toEqual([]);
-    let enrollmentOpened = 0;
-    context.ui.select = async () => { enrollmentOpened++; return undefined; };
     await command("", context);
     await command("enroll", context);
     expect(enrollmentOpened).toBe(2);

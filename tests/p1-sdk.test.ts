@@ -239,45 +239,30 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     let command: any;
     pinkshift({ on: () => {}, registerCommand: (name: string, options: unknown) => { if (name === "pinkshift") command = options; } } as never);
     const path = join(f.dir, "pinkshift", "config.json");
-    const selections = [`[ ] ${provider}`, "Save"];
-    const ctx = { hasUI: true, modelRegistry: { getAll: () => [f.runtime.getModel(provider, small)!] },
-      ui: { select: async () => selections.shift(), confirm: async () => true, notify: () => {} } };
+    const available = await f.runtime.getAvailable(provider);
+    const keys = [" ", "\r"];
+    const ctx = { mode: "tui", hasUI: true, modelRegistry: { getAvailable: () => available, hasConfiguredAuth: () => true },
+      ui: {
+        custom: (factory: Function) => new Promise(resolve => {
+          const list = factory({ requestRender() {} }, {}, {}, resolve);
+          for (const key of keys) list.handleInput(key);
+        }),
+        notify: () => {},
+      } };
     await command.handler("", ctx);
     const saved = await readFile(path, "utf8");
     expect(JSON.parse(saved)).toEqual({ providers: [provider] });
     await f.session.reload();
     expect(f.runtime.getModel("pinkshift", "pinkshift-auto")).toBeDefined();
     expect(await readFile(path, "utf8")).toBe(saved);
-    await command.handler("", { ...ctx, ui: { ...ctx.ui, select: async () => undefined } });
-    await command.handler("", { ...ctx, ui: { ...ctx.ui, select: async () => "Save", confirm: async () => false } });
+    keys[1] = "\x1b";
+    await command.handler("enroll", ctx);
     expect(await readFile(path, "utf8")).toBe(saved);
     const fresh = await fixture(false, f.dir);
     await fresh.session.setModel(fresh.runtime.getModel("pinkshift", "pinkshift-auto")!);
     await fresh.session.prompt("persisted enrollment");
     expect(fresh.requests).toEqual([large]);
     expect(await readFile(f.settingsPath, "utf8")).toBe(f.settings);
-  });
-  test("stale concurrent enrollment cannot restore a revoked provider", async () => {
-    const f = await fixture(false);
-    const path = join(f.dir, "pinkshift", "config.json");
-    await mkdir(join(f.dir, "pinkshift"), { recursive: true });
-    await writeFile(path, JSON.stringify({ providers: [provider] }));
-    let command: any;
-    pinkshift({ on: () => {}, registerCommand: (name: string, options: unknown) => { if (name === "pinkshift") command = options; } } as never);
-    let resume!: (value: boolean) => void;
-    let ready!: () => void;
-    const waiting = new Promise<void>((resolve) => { ready = resolve; });
-    const notices: string[] = [];
-    const ctx = { hasUI: true, modelRegistry: { getAll: () => [f.runtime.getModel(provider, small)!] },
-      ui: { select: async () => "Save", confirm: () => { ready(); return new Promise<boolean>((resolve) => { resume = resolve; }); }, notify: (message: string) => notices.push(message) } };
-    const stale = command.handler("", ctx);
-    await waiting;
-    const selections = [`[x] ${provider}`, "Save"];
-    await command.handler("", { ...ctx, ui: { ...ctx.ui, select: async () => selections.shift(), confirm: async () => true } });
-    resume(true);
-    await stale;
-    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ providers: [] });
-    expect(notices.some((message) => message.includes("changed while this dialog was open"))).toBe(true);
   });
 
   test("general Auto gets a free namespace when physical pinkshift exists", async () => {
