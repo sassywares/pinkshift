@@ -53,7 +53,7 @@ test("publishes scoped physical selections and effective thinking quietly, clear
     expect(enrollmentOpened).toBe(2);
     expect(notifications).toEqual([]);
     await command("unknown", context);
-    expect(notifications.pop()).toContain("Use /pinkshift");
+    expect(notifications.pop()).toContain("/pinkshift feedback good|bad");
     expect(enrollmentOpened).toBe(2);
     await command("explain", context);
     expect(notifications[0]).toContain("Selected openai-codex/gpt-6.3-astra");

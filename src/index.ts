@@ -164,12 +164,29 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     host.close();
     picker.clear(ctx.modelRegistry);
   });
+  const learners = new Map<string, RouterLearning>();
+  let lastRoute: { learner: RouterLearning; model: string; assessment: Assessment } | undefined;
+  let feedbackRoute: typeof lastRoute;
+  let inRun = false;
   pi.registerCommand("pinkshift", {
-    description: "Manage enrollment, or explain the last route with /pinkshift explain",
+    description: "Manage enrollment, explain the last route (/pinkshift explain), or rate the response (/pinkshift feedback good|bad)",
     handler: async (args, ctx) => {
       const command = args.trim();
       if (command === "explain") { ctx.ui.notify(explanation ?? "No Pinkshift route to explain yet.", "info"); return; }
-      if (command !== "" && command !== "enroll") { ctx.ui.notify("Use /pinkshift, /pinkshift enroll, or /pinkshift explain.", "error"); return; }
+      const [action, value, extra] = command.split(/\s+/);
+      if (action === "feedback") {
+        const rating = value?.toLowerCase();
+        if (extra || (rating !== "good" && rating !== "bad") || !feedbackRoute || inRun) {
+          ctx.ui.notify("Use /pinkshift feedback good|bad after a Pinkshift response.", "error");
+          return;
+        }
+        const route = feedbackRoute;
+        const saved = await route.learner.observe(route.model, route.assessment, rating === "good" ? "validated-good" : "validated-bad");
+        if (saved) feedbackRoute = undefined;
+        ctx.ui.notify(saved ? "Pinkshift feedback recorded." : "Pinkshift feedback could not be saved; try again.", saved ? "info" : "error");
+        return;
+      }
+      if (command !== "" && command !== "enroll") { ctx.ui.notify("Use /pinkshift, /pinkshift enroll, /pinkshift explain, or /pinkshift feedback good|bad.", "error"); return; }
       if (ctx.mode !== "tui") { ctx.ui.notify("Pinkshift enrollment requires Pi’s interactive terminal.", "error"); return; }
       try {
         const path = enrollmentPath();
@@ -193,24 +210,6 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
       } catch (error) { ctx.ui.notify(String(error), "error"); }
     },
   });
-  const learners = new Map<string, RouterLearning>();
-  let lastRoute: { learner: RouterLearning; model: string; assessment: Assessment } | undefined;
-  let feedbackRoute: typeof lastRoute;
-  pi.registerCommand("pinkshift-feedback", {
-    description: "Rate the last Pinkshift response: good or bad",
-    handler: async (args, ctx) => {
-      const rating = args.trim().toLowerCase();
-      if ((rating !== "good" && rating !== "bad") || !feedbackRoute || inRun) {
-        ctx.ui.notify("Use /pinkshift-feedback good|bad after a Pinkshift response.", "error");
-        return;
-      }
-      const route = feedbackRoute;
-      const saved = await route.learner.observe(route.model, route.assessment, rating === "good" ? "validated-good" : "validated-bad");
-      if (saved) feedbackRoute = undefined;
-      ctx.ui.notify(saved ? "Pinkshift feedback recorded." : "Pinkshift feedback could not be saved; try again.", saved ? "info" : "error");
-    },
-  });
-  let inRun = false;
   let lastTurnFailed = false;
   let retries = 0;
   const unhealthy = new Set<string>();

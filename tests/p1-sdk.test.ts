@@ -522,7 +522,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     expect(f.requests).toEqual([]);
   });
 
-  test("attribution expires on settlement and unrelated turns; failed feedback can be retried", async () => {
+  for (const rating of ["good", "bad"]) test(`feedback ${rating} is attributed once, retryable on failure, and expires on unrelated turns`, async () => {
     const f = await fixture(false);
     const handlers = new Map<string, Function>();
     const commands = new Map<string, Function>();
@@ -537,38 +537,53 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const ctx = { cwd: f.dir, modelRegistry: registry };
     const end = { message: { provider, model: small, stopReason: "stop" } };
     const notices: string[] = [];
-    const feedback = commands.get("pinkshift-feedback")!;
+    expect(commands.has("pinkshift-feedback")).toBe(false);
+    const command = commands.get("pinkshift")!;
     const ui = { ui: { notify: (message: string) => notices.push(message) } };
     const original = RouterLearning.prototype.observe;
-    let writes = 0;
+    const writes: Parameters<typeof original>[] = [];
     let fail = false;
-    RouterLearning.prototype.observe = async () => { writes++; return !fail; };
+    RouterLearning.prototype.observe = async (...args) => { writes.push(args); return !fail; };
     try {
       await handlers.get("before_agent_start")!();
       await route(request, ctx);
       await handlers.get("agent_settled")!();
       await handlers.get("turn_end")!(end);
-      expect(writes).toBe(0);
+      expect(writes).toHaveLength(0);
       await route(request, ctx);
       await handlers.get("turn_end")!(end);
-      expect(writes).toBe(0);
+      expect(writes).toHaveLength(0);
       await handlers.get("before_agent_start")!();
       await route(request, ctx);
       await handlers.get("turn_end")!(end);
+      const feedback = `feedback ${rating}`;
+      const usage = "Use /pinkshift feedback good|bad";
+      await command(feedback, ui);
+      expect(notices.at(-1)).toContain(usage);
       await handlers.get("agent_settled")!();
+      for (const invalid of ["feedback", "feedback okay", "feedback good bad"]) {
+        await command(invalid, ui);
+        expect(notices.at(-1)).toContain(usage);
+      }
+      expect(writes).toHaveLength(1);
+      const expected = [`${provider}/${small}`, writes[0][1], `validated-${rating}`];
       fail = true;
-      await feedback("good", ui);
+      await command(feedback, ui);
       expect(notices.at(-1)).toContain("could not be saved");
       fail = false;
-      await feedback("good", ui);
+      await command(feedback, ui);
       expect(notices.at(-1)).toContain("recorded");
+      await command(feedback, ui);
+      expect(notices.at(-1)).toContain(usage);
+      expect(writes.slice(1)).toEqual([expected, expected]);
       await handlers.get("before_agent_start")!();
       await route(request, ctx);
       await handlers.get("turn_end")!(end);
       await handlers.get("turn_end")!(end);
       await handlers.get("agent_settled")!();
-      await feedback("good", ui);
-      expect(notices.at(-1)).toContain("Use /pinkshift-feedback");
+      await command(feedback, ui);
+      expect(notices.at(-1)).toContain(usage);
+      expect(writes).toHaveLength(4);
     } finally { RouterLearning.prototype.observe = original; }
   });
 
