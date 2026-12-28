@@ -3,12 +3,12 @@ artifact: revision
 r: 7
 date: 2026-12-28
 generated_by: sassy-plan@0.19.9
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P5]
-commit: null
+commit: bb1282705353d2580d5b82168519f3dddebf8b4f
 ---
 
 # R07 — Prove unpinned child routing in the live host
@@ -46,3 +46,5 @@ commit: null
   - Answer: “yes to all” — confirmed. Connect the subagent host in sassy-pi-extensions. Separate personal approval covered clearing both profiles from each of the five user role definitions.
 
 ## Recorded
+
+- R07.1 applied: P5 now covers real delegated launches. Sassy Pi Extensions 3801ec331e140c5a94602042b3b0a07d72a6a2c9 passes an isolated launch identity, allowed scope and budget lease. A disposable Pi CLI test verified independent routing, scoped pins and profiles, denied providers and cleanup. Full offline suites passed (81 Pinkshift, 78 companion). No personal role definitions are included. Manual QA remains pending.
