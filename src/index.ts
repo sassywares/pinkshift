@@ -12,6 +12,7 @@ import { createModelPicker, type Router } from "./models.js";
 import { CAPS, counters, RouterLearning, workloadLimits } from "./learning.js";
 import { assessTask, type TaskKey } from "./capabilities.js";
 import { explainRanking, rankCandidates } from "./ranking.js";
+import { renderExplanation, type Explanation } from "./explanation.js";
 import { includesImage, pendingTool, reserve, userAffinity, userText, userWorkload } from "./affinity.js";
 import { CatalogRefresh, type CatalogFetch } from "./catalog-refresh.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
@@ -100,7 +101,7 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
 }
 
 export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) {
-  let explanation: string | undefined;
+  let explanation: Explanation | undefined;
   let selectionEpoch = 0;
   const publish = (selection: {
     scope: "general" | "provider";
@@ -183,11 +184,14 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
   let feedbackRoute: typeof lastRoute;
   let inRun = false;
   pi.registerCommand("pinkshift", {
-    description: "Manage enrollment, explain the last route (/pinkshift explain), or rate the response (/pinkshift feedback good|bad)",
+    description: "Manage enrollment, explain the last route (/pinkshift explain [full]), or rate the response (/pinkshift feedback good|bad)",
     handler: async (args, ctx) => {
       const command = args.trim();
-      if (command === "explain") { ctx.ui.notify(explanation ?? "No Pinkshift route to explain yet.", "info"); return; }
       const [action, value, extra] = command.split(/\s+/);
+      if (action === "explain" && (!value || value === "full") && !extra) {
+        ctx.ui.notify(explanation ? renderExplanation(explanation, value === "full", ctx) : "No Pinkshift route to explain yet.", "info");
+        return;
+      }
       if (action === "feedback") {
         const rating = value?.toLowerCase();
         if (extra || (rating !== "good" && rating !== "bad") || !feedbackRoute || inRun) {
@@ -200,7 +204,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
         ctx.ui.notify(saved ? "Pinkshift feedback recorded." : "Pinkshift feedback could not be saved; try again.", saved ? "info" : "error");
         return;
       }
-      if (command !== "" && command !== "enroll") { ctx.ui.notify("Use /pinkshift, /pinkshift enroll, /pinkshift explain, or /pinkshift feedback good|bad.", "error"); return; }
+      if (command !== "" && command !== "enroll") { ctx.ui.notify("Use /pinkshift, /pinkshift enroll, /pinkshift explain [full], or /pinkshift feedback good|bad.", "error"); return; }
       if (ctx.mode !== "tui") { ctx.ui.notify("Pinkshift enrollment requires Pi’s interactive terminal.", "error"); return; }
       try {
         const path = enrollmentPath();
@@ -427,7 +431,14 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + reserve(input, item.maxTokens) >= item.contextWindow) reasons.push("context fit");
             return `${item.provider}/${item.id} (${reasons.join(", ")})`;
           });
-          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${explainRanking(ranking, model, model === previous && request.reason !== "direct")}. Affinity: ${decision.reason}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${reserve(input, model.maxTokens)}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${available.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
+          explanation = {
+            model: model.id, provider: model.provider, thinkingLevel,
+            ranking: explainRanking(ranking, model, model === previous && request.reason !== "direct"),
+            previous: sticky && request.reason !== "direct" ? `${sticky.model.provider}/${sticky.model.id}` : undefined,
+            reason: decision.reason, input, window: model.contextWindow, reserve: reserve(input, model.maxTokens),
+            scopedProviders, available: available.map(({ provider, id }) => ({ provider, id })), excluded,
+            calls: counters.calls, estimated: counters.estimatedDollars, reported: counters.reportedDollars,
+          };
           publish({ scope: general ? "general" : "provider", virtualProvider, virtualModel, provider: model.provider, model: model.id, thinkingLevel });
           return { model, thinkingLevel };
         },

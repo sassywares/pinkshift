@@ -155,6 +155,31 @@ test("Pi session supplies user reason and physical predecessor: immediate remedy
   expect(f.summaries).toBe(0);
 });
 
+test("Pi dispatches both explanation commands locally without prompting or adding history", async () => {
+  const f = await fixture(false);
+  const notices: string[] = [];
+  f.session.extensionRunner.setUIContext({ notify: (text: string) => notices.push(text) } as never, "rpc");
+  await f.session.setModel(autoModel(f.runtime));
+  await f.session.prompt("/pinkshift explain full");
+  expect(notices.pop()).toBe("No Pinkshift route to explain yet.");
+  await f.session.prompt("Hello PRIVATE-PROMPT");
+  expect(notices).toEqual([]);
+  const entries = f.history.getEntries().length;
+  await f.session.prompt("/pinkshift explain");
+  await f.session.prompt("/pinkshift explain full");
+  expect(notices).toHaveLength(2);
+  for (const notice of notices) {
+    expect(notice).toMatch(/Model +fixture-1m\nProvider +pinkshift-fixture/);
+    expect(notice).not.toMatch(/PRIVATE-PROMPT|fixture-only|\x1b/);
+  }
+  expect(notices[0]).toContain("/pinkshift explain full");
+  expect(notices[0]).not.toContain(small);
+  expect(notices[1]).toContain("Candidates by provider");
+  expect(notices[1]).toContain(small);
+  expect(f.history.getEntries()).toHaveLength(entries);
+  expect(f.requests).toEqual([large]);
+});
+
 test("SDK steering after a tool result stays bound until the response completes", async () => {
   const f = await fixture(true, undefined, undefined, await codexModels());
   await f.session.setModel(f.runtime.getModel("pinkshift", "pinkshift-openai-codex")!);
@@ -226,6 +251,11 @@ test("public Auto routes distinguish all 11 Pi Codex entries and explain affinit
   expect((await run(race)).model.id).toBe("gpt-6.3-astra");
   expect(notices).toEqual([]);
   await command("explain", ctx);
+  const summary = notices.pop()!;
+  expect(summary).toMatch(/Model +gpt-6.3-astra\nProvider +openai-codex\nThinking +high\nTask +demanding coding/);
+  expect(summary).toContain("11 eligible · 0 excluded");
+  expect(summary).not.toMatch(/payment|gpt-6-luna|Terminal-Bench|quality uncertain/);
+  await command("explain full", ctx);
   expect(notices[0]).toContain("demanding coding");
   expect(notices[0]).toContain("remaining subscription capacity unknown");
   expect(notices[0]).toContain("Terminal-Bench 4.1 67.3%");
@@ -233,16 +263,18 @@ test("public Auto routes distinguish all 11 Pi Codex entries and explain affinit
   const demanding = await run("Now " + race, greeting);
   expect(demanding.model.id).toBe("gpt-6.3-astra");
   await command("explain", ctx);
-  expect(notices.pop()).toContain("switched from openai-codex/gpt-6-luna: specific failure");
+  expect(notices.pop()).toMatch(/Decision +Switched from openai-codex\/gpt-6-luna\nReason +specific failure/);
   expect((await run("Summarize that", demanding)).model).toBe(demanding.model);
-  await command("explain", ctx);
-  expect(notices.pop()).toContain("stayed: lighter work not sustained");
+  await command("explain full", ctx);
+  expect(notices[0]).toMatch(/Decision +Stayed\nReason +lighter work not sustained/);
+  expect(notices.pop()).toMatch(/Previous +openai-codex\/gpt-6.3-astra\nWorkload +-0\.15/);
   expect((await run("This is complex", greeting)).model).toBe(greeting.model);
   await command("explain", ctx);
   expect(notices.pop()).toContain("insufficient evidence of sustained demanding work");
   models = installed.filter(model => ["gpt-6-luna", "gpt-6.2-sol"].includes(model.id));
   expect((await run(race, greeting)).model).toBe(greeting.model);
   await command("explain", ctx);
+  expect(notices[0]).toContain("quality uncertain on retained route");
   expect(notices.pop()).toContain("no eligible proven quality match");
   expect((await run(race)).model.id).toBe("gpt-6.2-sol");
   expect(notices).toEqual([]);
@@ -250,7 +282,7 @@ test("public Auto routes distinguish all 11 Pi Codex entries and explain affinit
   expect(notices.pop()).toContain("quality uncertain: no proven match; best eligible fallback");
   models = [{ ...greeting.model, id: "unlisted" }];
   expect((await run(race)).model.id).toBe("unlisted");
-  await command("explain", ctx);
+  await command("explain full", ctx);
   expect(notices[0]).toContain("no catalog coverage");
   expect(notices.pop()).toContain("quality uncertain");
   const learner = new RouterLearning(join(dir, "pinkshift"), dir);
@@ -302,8 +334,8 @@ describe("F6 route classifier integration", () => {
     const f = await fixture(false);
     const physical = f.runtime.getModel(provider, small)!;
     const handlers = new Map<string, Function>();
-    let route!: Function;
-    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: () => {},
+    let route!: Function, command!: Function;
+    pinkshift({ on: (name: string, handler: Function) => handlers.set(name, handler), registerCommand: (_: string, c: any) => { command = c.handler; },
       registerVirtualModel: (model: any) => { if (model.id === scopedId) route = model.route; } } as never);
     const classifier = { provider, cost: { input: 1, output: 1 } };
     let available: any[] = [];
@@ -334,6 +366,13 @@ describe("F6 route classifier integration", () => {
     await run("also consider another detail");
     expect(payloads).toHaveLength(1);
     expect(payloads[0].state).toEqual({ task: text });
+    const notices: string[] = [];
+    for (const args of ["explain", "explain full"]) await command(args, { ui: { notify: (s: string) => notices.push(s) } });
+    // The latest local assessment didn't call the classifier. The totals include the earlier call.
+    expect(notices[0]).toContain(`${before.calls + 1} call`);
+    expect(notices[0]).toContain(`$${counters.estimatedDollars.toFixed(6)} estimated (cumulative)`);
+    expect(notices[1]).toContain(`Reported    $${(before.reported + 0.0002).toFixed(6)}`);
+    expect(notices.join("")).not.toMatch(/alternative approaches|another detail/);
     const learner = new RouterLearning(join(f.dir, "pinkshift"), f.dir);
     for (let i = 0; i < 10; i++) await learner.observe(`${provider}/${small}`, "complex", "validated-good");
     const seededWrites = counters.storageWrites;
@@ -672,8 +711,10 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     expect((await route(request, ctx)).model.id).toBe(large);
     expect((await route(request, ctx)).model.id).toBe(small);
     const notices: string[] = [];
-    await command("explain", { ui: { notify: (message: string) => notices.push(message) } });
-    expect(notices[0]).toContain(`available candidates: ${provider}/${small}. Excluded: ${provider}/${large} (unhealthy after transient retries)`);
+    await command("explain full", { ui: { notify: (message: string) => notices.push(message) } });
+    expect(notices[0]).toContain(`Switched from ${provider}/${large}`);
+    expect(notices[0]).toContain(`Candidates by provider · 1 eligible\nIn scope    ${provider}\nProvider    ${provider}\n• ${small}\n\nExclusions · 1\n• ${provider}/${large} (unhealthy after transient retries)`);
+    expect(notices[0]).not.toContain("503");
     expect((await route(request, ctx)).model.id).toBe(small);
     await expect(route(request, ctx)).rejects.toThrow("recovery limit");
     await handlers.get("before_agent_start")!();

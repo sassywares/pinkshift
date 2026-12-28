@@ -36,8 +36,13 @@ test("publishes scoped physical selections and effective thinking quietly, clear
       notify: (message: string) => notifications.push(message),
       custom: async () => { enrollmentOpened++; return undefined; },
     } };
-    await command("explain", context);
-    expect(notifications.pop()).toContain("No Pinkshift route");
+    const expectNoExplanation = async () => {
+      for (const args of ["explain", "explain full"]) {
+        await command(args, context);
+        expect(notifications.pop()).toBe("No Pinkshift route to explain yet.");
+      }
+    };
+    await expectNoExplanation();
     const virtual = (id: string) => ({ provider: "pinkshift", id, api: "pi-virtual" });
     const route = (id: string) => routes.get(id)!({
       model: virtual(id), messages: [{ role: "user", content: "Solve this reasoning task" }], reason: "direct", thinkingLevel: "high",
@@ -54,12 +59,27 @@ test("publishes scoped physical selections and effective thinking quietly, clear
     expect(notifications).toEqual([]);
     await command("unknown", context);
     expect(notifications.pop()).toContain("/pinkshift feedback good|bad");
+    for (const args of ["explain more", "explain full extra"]) {
+      await command(args, context);
+      expect(notifications.pop()).toContain("/pinkshift explain [full]");
+    }
+    // Assert content at the fixed RPC width; explanation.test.ts covers TUI wrapping.
+    const explainContext = { ...context, mode: "rpc" };
+    await command("explain", explainContext);
+    const summary = notifications.pop()!;
+    expect(summary).toContain("1 eligible · 2 excluded");
+    expect(summary).not.toMatch(/tiny|deepseek|Classifier overhead|\x1b/);
+    await command(" explain   full ", explainContext);
+    const full = notifications.pop()!;
+    for (const view of [summary, full]) {
+      expect(view).toMatch(/Model +gpt-6.3-astra\nProvider +openai-codex\nThinking +high/);
+      expect(view).not.toContain("Solve this reasoning task");
+    }
+    expect(full).toContain("openai-codex/tiny (context fit)");
+    expect(full).toContain("deepseek/deepseek-flash (outside provider scope)");
+    expect(full).toContain("Classifier overhead");
     expect(enrollmentOpened).toBe(2);
-    await command("explain", context);
-    expect(notifications[0]).toContain("Selected openai-codex/gpt-6.3-astra");
-    expect(notifications[0]).toContain("tiny (context fit)");
-    expect(notifications[0]).toContain("Classifier overhead:");
-    notifications.length = 0;
+    expect(selections).toHaveLength(1);
     selections.length = 0;
     await handlers.get("model_select")!({ model: virtual("pinkshift-deepseek") }, context);
     expect(selections.splice(0)).toEqual([null]);
@@ -69,13 +89,14 @@ test("publishes scoped physical selections and effective thinking quietly, clear
         scope: "provider", virtualProvider: "pinkshift", virtualModel: "pinkshift-deepseek",
         provider: "deepseek", model: "deepseek-flash", thinkingLevel: "medium",
       }]);
+      await command("explain", explainContext);
+      expect(notifications.pop()).toMatch(/Model +deepseek-flash\nProvider +deepseek\nThinking +medium/);
       const pending = route("pinkshift-deepseek");
       await handlers.get(reset)!(reset === "model_select" ? { model } : {}, context);
       await pending;
       expect(selections.splice(0)).toEqual([null]);
       expect(notifications).toEqual([]);
-      await command("explain", context);
-      expect(notifications.pop()).toContain("No Pinkshift route");
+      await expectNoExplanation();
       if (reset === "model_select") await handlers.get(reset)!({ model: virtual("pinkshift-deepseek") }, context);
     }
   } finally {

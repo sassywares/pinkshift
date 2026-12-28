@@ -64,16 +64,22 @@ export function rankCandidates<M extends Candidate>(models: readonly M[], task: 
 export function explainRanking(result: ReturnType<typeof rankCandidates>, selected: Candidate, continuity: boolean) {
   const item = result.candidates.find(candidate => candidate.model === selected)!;
   const { task, version } = result;
-  const evidence = [item.source ? `${item.source} recommendation: ${item.supported}` : "no catalog coverage",
-    ...item.benchmarks.map(b => `${b.name} ${b.percent}% (vendor-reported)`),
-    `local validation signal ${item.validated.toFixed(2)}`];
-  if (item.capacity === undefined) evidence.push("remaining subscription capacity unknown");
+  // Project only display facts about the actual selection, never the SDK model.
+  const evidence: [string, string][] = [
+    ["Catalog", `v${version}`],
+    ["Quality", item.quality],
+    ["Coverage", item.source ? `${item.source} recommendation: ${item.supported}` : "no catalog coverage"],
+  ];
+  for (const b of item.benchmarks) evidence.push(["Benchmark", `${b.name} ${b.percent}% (vendor-reported)`]);
+  evidence.push(["Validation", `local signal ${item.validated.toFixed(2)}`]);
+  if (item.capacity === undefined) evidence.push(["Capacity", "remaining subscription capacity unknown"]);
+  let uncertainty: string | undefined;
   if (item.quality !== "meets") {
-    evidence.push(continuity ? "quality uncertain on retained route" : "quality uncertain: no proven match; best eligible fallback");
+    uncertainty = continuity ? "quality uncertain on retained route" : "quality uncertain: no proven match; best eligible fallback";
   } else if (!continuity) {
-    if (result.useCapacity) evidence.push(`remaining capacity ${item.capacity}`);
-    if (result.useRate) evidence.push(`input + output rate ${item.rate}`);
-    if (item.fast) evidence.push("vendor-described fast");
+    if (result.useCapacity) evidence.push(["Capacity", `remaining capacity ${item.capacity}`]);
+    if (result.useRate) evidence.push(["Rate", `input + output rate ${item.rate} per million tokens`]);
+    if (item.fast) evidence.push(["Speed", "vendor-described fast"]);
   }
-  return `${continuity ? "continuity" : "ranked"} for ${task.required} ${task.domain}; catalog v${version}, ${item.quality} (${evidence.join("; ")})`;
+  return { task: `${task.required} ${task.domain}`, continuity, uncertainty, evidence };
 }

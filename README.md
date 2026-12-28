@@ -21,7 +21,12 @@ These steps load the extension from a trusted checkout; they are not an npm pack
    If enrollment changed in another dialog, reopen `/pinkshift` before saving; simultaneous saves are rejected rather than overwriting each other. Enrollment persists in `pinkshift/config.json` under Pi's resolved agent directory (`~/.pi/agent` by default, or `--agent-dir` / `PI_CODING_AGENT_DIR`). Disconnected providers stay enrolled but hidden; to remove one, uncheck it after reconnecting or delete its ID from the file’s `{"providers":["provider-id"]}` list. If no providers are available, the command leaves enrollment unchanged. An absent or empty enrollment permits no general Auto requests; authenticated providers are not enrolled automatically.
 5. Optionally add `.pi/pinkshift.json` in the project, for example `{"providers":["provider-id"]}`. It can only narrow general enrollment and also restricts provider-specific Auto. An empty array denies all Auto providers; omitting the file or `providers` leaves them unrestricted. Invalid configuration fails closed. Authentication and model eligibility are checked at dispatch.
 
-After an Auto route, `/pinkshift explain` explains the latest decision, exclusions, context fit, provider availability and classifier overhead. Use `/pinkshift` or `/pinkshift enroll` to manage enrollment at any time. Routing itself is quiet.
+Routing is quiet. After an Auto route, ask about the latest decision:
+
+- `/pinkshift explain` shows the physical model and provider, effective thinking, task, why Auto stayed or switched, any quality uncertainty, context use, candidate counts and estimated classifier overhead.
+- `/pinkshift explain full` adds capability evidence, continuity and any workload signal, context reserve, eligible models by provider, individual exclusions and classifier details.
+
+Classifier calls and costs are cumulative in this process as of the decision, not the cost of that turn or the shared budget balance. The full view separates estimates from reported costs. Use `/pinkshift` or `/pinkshift enroll` to manage enrollment at any time.
 
 Auto checks every new user message, including follow-ups. With all eleven Pi 1.11 Codex entries eligible and no ratings, “Hello!” selects GPT-6 Luna. Investigating a payment race with crash recovery and a deterministic concurrency test switches immediately to GPT-6.3 Astra. “Summarize that” stays on Astra. A complex label alone does not trigger that upgrade: the request must show a specific shortfall and an eligible model must meet the target.
 
