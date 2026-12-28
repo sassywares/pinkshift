@@ -5,8 +5,8 @@ import { join } from "node:path";
 /** All quantities are non-negative safe integers. Cost is in nanodollars; latency is in milliseconds. */
 export type BudgetAmounts = { calls: number; costNanos: number; latencyMs: number };
 export type BudgetHandle = { directory: string; id: string };
-export type BudgetReservation = { handle: BudgetHandle; id: string };
-type State = { id: string; limits: BudgetAmounts; spent: BudgetAmounts; reservations: Record<string, BudgetAmounts> };
+export type BudgetReservation = { handle: BudgetHandle; id: string; batchClose?: number };
+type State = { id: string; limits: BudgetAmounts; spent: BudgetAmounts; reservations: Record<string, BudgetAmounts>; pending?: Record<string, boolean>; batchClose?: number };
 const keys = ["calls", "costNanos", "latencyMs"] as const;
 const valid = (a: BudgetAmounts) => !!a && keys.every(k => Number.isSafeInteger(a[k]) && a[k] >= 0);
 
@@ -23,10 +23,16 @@ export function createBudget(parentDirectory: string, limits: BudgetAmounts): Bu
 
 // A dead lock owner leaves the lock in place deliberately: no process can safely infer
 // whether its write committed. Contention and all I/O errors also fail closed.
-function update<T>(handle: BudgetHandle, fn: (state: State) => T): T | undefined {
+function update<T>(handle: BudgetHandle, fn: (state: State) => T, retryBusy = false): T | undefined {
   if (!handle || typeof handle.directory !== "string" || typeof handle.id !== "string") return undefined;
   const lock = join(handle.directory, "lock");
-  try { mkdirSync(lock); } catch { return undefined; }
+  const deadline = Date.now() + (retryBusy ? 100 : 0);
+  for (;;) {
+    try { mkdirSync(lock); break; } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() >= deadline) return undefined;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+    }
+  }
   try {
     const state = JSON.parse(readFileSync(join(handle.directory, "state.json"), "utf8")) as State;
     if (state.id !== handle.id || !valid(state.limits) || !valid(state.spent) || !state.reservations || typeof state.reservations !== "object") return undefined;
@@ -40,16 +46,24 @@ function update<T>(handle: BudgetHandle, fn: (state: State) => T): T | undefined
 }
 
 /** Precharge a conservative upper bound before dispatch; undefined means use local routing. */
-export function reserveBudget(handle: BudgetHandle, charge: BudgetAmounts): BudgetReservation | undefined {
+export function reserveBudget(handle: BudgetHandle, charge: BudgetAmounts, requireSettlement = false): BudgetReservation | undefined {
   if (!valid(charge) || charge.calls < 1) return undefined;
   const id = randomUUID();
-  return update(handle, state => {
+  const reservation = update(handle, state => {
     if (readdirSync(handle.directory).some(name => name.startsWith("reconcile-"))) return undefined;
+    const pending = Object.keys(state.pending ?? {}).length;
+    if (pending && (!requireSettlement || !state.batchClose || Date.now() >= state.batchClose)) return undefined;
     if (keys.some(k => charge[k] > state.limits[k] - state.spent[k])) return undefined;
+    if (requireSettlement && !pending) state.batchClose = Date.now() + 30;
     for (const k of keys) state.spent[k] += charge[k];
     state.reservations[id] = { ...charge };
-    return { handle, id };
+    if (requireSettlement) (state.pending ??= {})[id] = true;
+    return { handle, id, ...(requireSettlement ? { batchClose: state.batchClose } : {}) };
   });
+  // A reconciler may publish its marker while the admission lock is held. Keep
+  // the precharge but deny dispatch if that happened before this final check.
+  try { return reservation && !readdirSync(handle.directory).some(name => name.startsWith("reconcile-")) ? reservation : undefined; }
+  catch { return undefined; }
 }
 
 /** Record actual usage, only increasing charges. No unused precharge is ever regranted.
@@ -66,8 +80,9 @@ export function reconcileBudget(reservation: BudgetReservation, actual: BudgetAm
     if (!valid(previous)) return false;
     for (const k of keys) if (!Number.isSafeInteger(state.spent[k] + Math.max(0, actual[k] - previous[k]))) return false;
     for (const k of keys) { state.spent[k] += Math.max(0, actual[k] - previous[k]); previous[k] = Math.max(previous[k], actual[k]); }
+    if (state.pending) delete state.pending[reservation.id];
     return true;
-  }) ?? false;
+  }, true) ?? false;
   if (committed) { try { rmSync(marker); } catch { return false; } }
   return committed;
 }

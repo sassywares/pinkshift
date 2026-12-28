@@ -179,7 +179,7 @@ describe("F6 route classifier integration", () => {
     await run("Consider several alternative approaches for this particular task four");
     await run("Consider several alternative approaches for this particular task five");
     expect(payloads).toHaveLength(CAPS.calls);
-    expect(counters.calls - before.calls).toBe(CAPS.calls + 2);
+    expect(counters.calls - before.calls).toBe(CAPS.calls);
     expect(counters.reportedDollars - before.reported).toBeCloseTo(0.0006);
     expect(seededWrites - before.writes).toBe(10);
     expect(counters.storageWrites).toBe(seededWrites);

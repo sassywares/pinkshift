@@ -35,7 +35,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 - D12: Use adaptive classification context. Start with the latest message or task brief and reuse applicable task assessments. Include only bounded, relevant context when needed to resolve ambiguity; do not send the entire session by default. Investigate a compact task fingerprint for related turns (user selected C).
 
-- D13: Use one adaptive classification budget across the orchestrator and all descendant agents. Scale with workload, not agent count; bound calls, latency and expenditure. Fall back to local routing when exhausted without interrupting execution. Determine numeric limits through benchmarks (user selected C).
+- D13: Use one adaptive classification budget across the orchestrator and all descendants (R02, user confirmed A). Scale with workload, not agent count; derive numeric limits from benchmarks. Enforce hard call and shared admission limits, bounded input, a caller deadline and no automatic classifier retries. Request an output limit where supported. Atomically reserve conservative estimated expenditure before dispatch; reconcile reported usage and account for overruns before further admission. Retain reservations when usage is unknown. Separate estimates from reported charges: provider billing may exceed reservations even after cancellation. Fall back locally without interrupting execution when exhausted or unable to admit safely.
 
 - D14: Use bounded, failure-aware recovery. Retry transient faults, temporarily deprioritize unhealthy routes, and fail over or escalate only when justified. Respect provider scope, pins and context constraints; fall back to local decisions on classifier failure. Prevent retry loops and duplicate tool side effects (user selected C).
 
@@ -171,7 +171,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 **Work (vertical):**
 - Test standalone operation and a separate optional subagent integration. Handle scopes, explicit pins/profiles, parallel and background jobs, partial failure and cleanup. Document the integration boundary; do not silently change other repositories.
 
-**Done when:** Children can choose distinct eligible models; conflicting pins are rejected clearly and concurrent descendants cannot each consume the whole pool.
+**Done when:** Children can choose distinct eligible models; conflicting pins are rejected clearly and concurrent descendants cannot each consume the whole pool. In P5-Q1, the aggregate limit applies to admissions, not the provider invoice (R02).
 
 #### QA — P5 (Manual)
 
@@ -185,3 +185,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | R | Date | Class | Target | Summary | Status |
 |---|---|---|---|---|---|
 | [R01](revisions/R01-explicit-recovery.md) | 2026-12-28 | amend | P3 | Stop safely and require explicit compaction and retry on no-fit | applied |
+| [R02](revisions/R02-estimated-spending.md) | 2026-12-28 | amend | P4, P5 | Reserve estimated costs across the agent tree and enforce admission limits | open |

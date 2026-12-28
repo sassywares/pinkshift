@@ -4,6 +4,14 @@ import { join } from "node:path";
 
 export type Assessment = "simple" | "complex" | "ambiguous";
 export const CAPS = { calls: 3, dollars: 0.01, perCall: 0.002, latencyMs: 800, textChars: 1200, cache: 64 };
+// Root prompt only: one unit per 500 characters or explicit numbered step,
+// capped before arithmetic; descendants never increase this allowance.
+export function workloadLimits(text: string) {
+  const steps = Math.min(30, (text.slice(0, 15000).match(/(?:^|\n)\s*(?:\d+[.)]|[-*])\s+/g) ?? []).length);
+  const units = Math.max(1, Math.ceil(Math.min(text.length, 15000) / 500), steps);
+  const calls = Math.min(30, Math.max(3, units));
+  return { calls, costNanos: calls * Math.round(CAPS.perCall * 1e9), latencyMs: calls * CAPS.latencyMs };
+}
 export const counters = { assessments: 0, reused: 0, calls: 0, failures: 0, exhausted: 0, estimatedDollars: 0, reportedDollars: 0, storageWrites: 0, storageFailures: 0 };
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
 
@@ -20,8 +28,8 @@ export class RouterLearning {
   private spent = 0;
   private db: any;
   private projectHash: string;
-  constructor(private directory: string, project: string) { this.projectHash = hash(project); }
-  async assess(text: string, classify?: () => Promise<Assessment | undefined>, estimate = 0): Promise<Assessment> {
+  constructor(private directory: string, project: string, private sharedBudget = false) { this.projectHash = hash(project); }
+  async assess(text: string, classify?: (admit: (estimate: number) => boolean, report: (dollars: number) => void) => Promise<Assessment | undefined>, estimate?: number): Promise<Assessment> {
     const key = hash(text);
     const cached = this.cache.get(key);
     if (cached) { counters.reused++; this.last = cached; return cached; }
@@ -29,14 +37,26 @@ export class RouterLearning {
     counters.assessments++;
     let result = localAssessment(text);
     if (result === "ambiguous" && classify) {
-      if (this.calls >= CAPS.calls || !Number.isFinite(estimate) || estimate < 0 || estimate > CAPS.perCall || this.spent + estimate > CAPS.dollars) counters.exhausted++;
-      else {
-        this.calls++; this.spent += estimate; counters.calls++; counters.estimatedDollars += estimate;
+      let admitted = false, reported = false, reserved = 0;
+      const admit = (amount: number) => {
+        if (admitted) return false;
+        if ((!this.sharedBudget && (this.calls >= CAPS.calls || this.spent + amount > CAPS.dollars)) || !Number.isFinite(amount) || amount < 0 || amount > CAPS.perCall) { counters.exhausted++; return false; }
+        admitted = true; reserved = amount;
+        this.calls++; this.spent += amount; counters.calls++; counters.estimatedDollars += amount;
+        return true;
+      };
+      const report = (amount: number) => {
+        if (!admitted || reported || !Number.isFinite(amount) || amount < 0) return;
+        reported = true; counters.reportedDollars += amount;
+        this.spent += Math.max(0, amount - reserved);
+      };
+      if (estimate === undefined || admit(estimate)) {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const value = await Promise.race([classify(), new Promise<undefined>((resolve) => { timer = setTimeout(resolve, CAPS.latencyMs); })]);
-          if (value === "simple" || value === "complex") result = value; else counters.failures++;
-        } catch { counters.failures++; } finally { if (timer) clearTimeout(timer); }
+          const value = await Promise.race([classify(admit, report), new Promise<undefined>((resolve) => { timer = setTimeout(resolve, CAPS.latencyMs); })]);
+          if (admitted && (value === "simple" || value === "complex")) result = value;
+          else if (admitted) counters.failures++;
+        } catch { if (admitted) counters.failures++; } finally { if (timer) clearTimeout(timer); }
       }
     }
     this.cache.set(key, result); if (this.cache.size > CAPS.cache) this.cache.delete(this.cache.keys().next().value!);

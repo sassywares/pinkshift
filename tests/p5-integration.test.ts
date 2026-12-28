@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
-import { mkdirSync, mkdtempSync, existsSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, existsSync, rmSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import pinkshift, { createRoutingHost } from "../src/index.ts";
+import pinkshift, { createRoutingHost, routingCaps as CAPS } from "../src/index.ts";
 import { DELEGATION_ENV } from "../src/delegation.ts";
 
 const scratch = "/tmp/sassywares/scratch";
@@ -106,7 +106,7 @@ test("real routes share a root budget, narrow scope, reject pins, and defer clea
     expect(results).toHaveLength(20);
     expect(new Set(results.map(model => model.id))).toEqual(new Set(["small", "image"]));
     expect(results.every(model => model.provider === "a")).toBe(true);
-    expect(calls).toBe(0);
+    expect(calls).toBe(CAPS.calls);
     host.close();
     expect(existsSync(handle.directory)).toBe(true);
     for (const child of children.slice(0, -1)) child.release();
@@ -115,4 +115,22 @@ test("real routes share a root budget, narrow scope, reject pins, and defer clea
     expect(existsSync(handle.directory)).toBe(false);
     expect(() => createRoutingHost({ [DELEGATION_ENV]: "broken" }, dir)).toThrow();
   } finally { if (old === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = old; rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("root workload fixes one inherited pool independently of fan-out", () => {
+  mkdirSync(scratch, { recursive: true });
+  const dir = mkdtempSync(join(scratch, "workload-"));
+  const host = createRoutingHost({}, dir);
+  try {
+    const prompt = Array.from({ length: 12 }, (_, i) => `${i + 1}. implement a step`).join("\n");
+    const handle = host.budget(prompt)!;
+    host.setScope(["a"], dir, false);
+    const children = Array.from({ length: 40 }, () => host.prepareChild({ kind: "auto" }));
+    expect(JSON.parse(readFileSync(join(handle.directory, "state.json"), "utf8")).limits).toEqual({ calls: 12, costNanos: 24_000_000, latencyMs: 9600 });
+    for (const child of children) {
+      expect(JSON.parse(child.context.budgetHandle)).toEqual(handle);
+      child.release();
+    }
+    expect(host.budget("x".repeat(15000))).toEqual(handle);
+  } finally { host.close(); rmSync(dir, { recursive: true, force: true }); }
 });

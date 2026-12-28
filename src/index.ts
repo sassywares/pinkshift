@@ -1,11 +1,11 @@
 import { mkdirSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { cleanupBudget, createBudget, type BudgetHandle } from "./budget.js";
+import { cleanupBudget, createBudget, reserveBudget, reconcileBudget, type BudgetHandle } from "./budget.js";
 import { prepareDelegation, readDelegationContext, type ChildSelection } from "./delegation.js";
 import { estimateTokens, getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
-import { CAPS, counters, capabilityScore, RouterLearning, type Assessment } from "./learning.js";
+import { CAPS, counters, capabilityScore, RouterLearning, workloadLimits, type Assessment } from "./learning.js";
 export { counters as routingCounters, CAPS as routingCaps } from "./learning.js";
 
 const AUTO = "pinkshift-auto";
@@ -54,10 +54,10 @@ export function createRoutingHost(env: Record<string, string | undefined> = proc
   return {
     inherited,
     setScope(providers: string[], cwd: string, general: boolean) { scope = { providers, cwd, general }; },
-    budget() {
+    budget(workload = "") {
       if (closing) return undefined;
       if (!handle && !inherited) {
-        try { handle = createBudget(directory, { calls: CAPS.calls, costNanos: Math.round(CAPS.dollars * 1e9), latencyMs: CAPS.calls * CAPS.latencyMs }); } catch { return undefined; }
+        try { handle = createBudget(directory, workloadLimits(workload)); } catch { return undefined; }
       }
       return handle;
     },
@@ -256,13 +256,65 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             resetRecovery();
           }
           let learner = learners.get(routeCtx.cwd);
-          if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd); learners.set(routeCtx.cwd, learner); }
+          if (!learner) { learner = new RouterLearning(join(getAgentDir(), "pinkshift"), routeCtx.cwd, true); learners.set(routeCtx.cwd, learner); }
           const user = request.messages.findLast((message) => message.role === "user");
           const text = typeof user?.content === "string" ? user.content : (user?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join(" ");
-          // The SDK does not enforce input, output, cost or latency limits for
-          // classify. Reservations and abort signals cannot bound provider spend,
-          // so never dispatch it; the learner falls back to local assessment.
-          const assessment = await learner.assess(text, async () => undefined, CAPS.perCall);
+          // Bind the root pool to the first routed root prompt, even when local.
+          host.budget(text);
+          const assessment = await learner.assess(text, async (admit, report) => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), CAPS.latencyMs);
+            const release = host.hold();
+            if (!release) { clearTimeout(timer); return undefined; }
+            const started = Date.now();
+            try {
+              const discovered = await Promise.all(scopedProviders.map(id =>
+                routeCtx.modelRegistry.getAvailableOfType("classifier", id, { signal: controller.signal }).catch(() => [])));
+              if (controller.signal.aborted) return undefined;
+              const payload = { state: { task: text.slice(0, CAPS.textChars) }, questions: { difficulty: { type: "choice" as const, instructions: "Classify task difficulty", criteria: { simple: "Routine task", complex: "Requires substantial reasoning" } } } };
+              // Byte count covers dense and escaped JSON; allowance covers adapter framing.
+              // Structured output is an estimate, not a provider-enforced billing limit.
+              const inputTokens = Buffer.byteLength(JSON.stringify(payload), "utf8") + 512;
+              const priced = discovered.flat().filter(item => scopedProviders.includes(item.provider)).flatMap(item => {
+                const cost = item.cost;
+                if (!cost || (cost.tiers !== undefined && !Array.isArray(cost.tiers))) return [];
+                const rates = [cost, ...(cost.tiers ?? [])];
+                if (rates.some(rate => !Number.isFinite(rate.input) || !Number.isFinite(rate.output) || rate.input < 0 || rate.output < 0 ||
+                  [rate.cacheRead, rate.cacheWrite].some(value => value !== undefined && (!Number.isFinite(value) || value < 0))) ||
+                  (cost.tiers ?? []).some(tier => !Number.isSafeInteger(tier.inputTokensAbove) || tier.inputTokensAbove < 0)) return [];
+                const estimate = (Math.max(...rates.flatMap(rate => [rate.input, rate.cacheRead ?? 0, rate.cacheWrite ?? 0])) * inputTokens + Math.max(...rates.map(rate => rate.output)) * 512) / 1_000_000;
+                return Number.isFinite(estimate) && estimate <= CAPS.perCall ? [{ item, estimate }] : [];
+              }).sort((a, b) => a.estimate - b.estimate)[0];
+              if (!priced) return undefined;
+              const { item: classifier, estimate } = priced;
+              const handle = host.budget();
+              if (!handle || controller.signal.aborted) return undefined;
+              let reservation: ReturnType<typeof reserveBudget>;
+              while (!controller.signal.aborted && Date.now() - started < CAPS.latencyMs) {
+                reservation = reserveBudget(handle, { calls: 1, costNanos: Math.ceil(estimate * 1e9), latencyMs: CAPS.latencyMs }, true);
+                if (reservation) break;
+                await new Promise(resolve => setTimeout(resolve, 5));
+              }
+              if (!reservation) return undefined;
+              const precharge = { calls: 1, costNanos: Math.ceil(estimate * 1e9), latencyMs: CAPS.latencyMs };
+              const wait = Math.max(0, (reservation.batchClose ?? 0) - Date.now());
+              if (wait) await new Promise(resolve => setTimeout(resolve, wait));
+              if (controller.signal.aborted || Date.now() - started >= CAPS.latencyMs || !admit(estimate)) {
+                reconcileBudget(reservation, precharge);
+                return undefined;
+              }
+              let dollars: number | undefined;
+              try {
+                const result = await routeCtx.modelRegistry.classify(classifier, payload, { signal: controller.signal, timeoutMs: CAPS.latencyMs, maxRetries: 0 });
+                const cost = result.usage?.cost?.total;
+                if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) { dollars = cost; report(cost); }
+                const answer = result.answers?.difficulty;
+                return result.stopReason === "stop" && answer?.type === "choice" && (answer.choice === "simple" || answer.choice === "complex") ? answer.choice : undefined;
+              } finally {
+                reconcileBudget(reservation, { calls: 1, costNanos: dollars === undefined ? Math.ceil(estimate * 1e9) : Math.ceil(dollars * 1e9), latencyMs: Date.now() - started });
+              }
+            } finally { clearTimeout(timer); release(); }
+          });
           const evidence = await learner.evidence(candidates.map((item) => `${item.provider}/${item.id}`), assessment);
           // Preserve affinity within a turn, but allow new tasks to use learned evidence.
           const model = (request.reason === "direct" ? undefined : previous) ?? candidates.sort((a, b) =>
@@ -278,7 +330,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + Math.max(16384, item.maxTokens, Math.ceil(input * 0.2)) >= item.contextWindow) reasons.push("context fit");
             return `${item.provider}/${item.id} (${reasons.join(", ")})`;
           });
-          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${model === previous && request.reason !== "direct" ? "continuity" : `ranked for ${assessment} task using capability and learned evidence`}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${candidates.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: 0 calls, 0ms, $0.000000 reported (local fallback; SDK classifier bounds unavailable).`;
+          explanation = `Selected ${model.provider}/${model.id} (${thinkingLevel}): ${model === previous && request.reason !== "direct" ? "continuity" : `ranked for ${assessment} task using capability and learned evidence`}. Context: ${input} estimated/measured tokens; window ${model.contextWindow}, output reserve ${Math.max(16384, model.maxTokens, Math.ceil(input * 0.2))}. Providers in scope: ${scopedProviders.join(", ")}; available candidates: ${candidates.map(item => `${item.provider}/${item.id}`).join(", ")}. Excluded: ${excluded.join("; ") || "none"}. Classifier overhead: ${counters.calls} calls, $${counters.estimatedDollars.toFixed(6)} estimated, $${counters.reportedDollars.toFixed(6)} reported; unknown usage retains its estimate.`;
           publish({ provider: model.provider, model: model.id, thinkingLevel });
           return { model, thinkingLevel };
         },
