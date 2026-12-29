@@ -6,14 +6,14 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
 
 // Resolve only the OS temp alias (/tmp -> /private/tmp on macOS), never a scratch component.
 const tmp = realpathSync("/tmp");
 const scratch = join(tmp, "sassywares", "scratch");
 const root = resolve(import.meta.dirname, "..");
 const name = "@sassywares/pinkshift";
-const version = "0.1.0";
-const source = `npm:${name}@${version}`;
+export const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 // Review changes here independently of npm's `files` patterns and automatic inclusions.
 const approvedFiles = [
   "catalog/v1.json", "docs/catalog.md", "docs/delegation-integration.md", "docs/p4-synthetic-benchmark.md",
@@ -64,7 +64,7 @@ export function retain(archive, integrity, output) {
   console.log(`Verified ${target}\n${integrity}`);
 }
 
-function verify(cwd, output) {
+function verify(cwd, output, version) {
   const env = {
     PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd,
     PI_CODING_AGENT_DIR: join(cwd, "agent"), PI_OFFLINE: "1", PI_SUBAGENT_TELEMETRY: "off",
@@ -115,11 +115,12 @@ function verify(cwd, output) {
 
   copyFileSync(join(root, "tests/fixtures/pinkshift-child.ts"), join(cwd, "fake.ts"));
   // Start Pi in a new process so even import-time lookups see only the scratch environment.
-  process.stdout.write(run(process.execPath, [import.meta.filename, "--smoke"], cwd, env));
+  process.stdout.write(run(process.execPath, [import.meta.filename, "--smoke", version], cwd, env));
   if (output) retain(archive, pack.integrity, output);
 }
 
-async function smoke() {
+async function smoke(version) {
+  const source = `npm:${name}@${version}`;
   const cwd = process.cwd();
   const agentDir = join(cwd, "agent");
   assert.ok(dirname(cwd) === scratch && basename(cwd).startsWith("pinkshift-pack-") &&
@@ -189,15 +190,21 @@ async function smoke() {
 }
 
 async function main() {
-  if (process.argv[2] === "--smoke") return smoke();
-  const [, , flag, output] = process.argv;
-  assert.ok(process.argv.length === 2 || (process.argv.length === 4 && flag === "--output" && output),
-    "Usage: node scripts/verify-package.mjs [--output /tmp/sassywares/scratch/new.tgz]");
+  if (process.argv[2] === "--smoke") return smoke(process.argv[3]);
+  const { values: { output, "expected-version": expected } } = parseArgs({
+    options: { output: { type: "string" }, "expected-version": { type: "string" } },
+  });
+  // A local smoke can follow the manifest; retained releases need an independent pin.
+  assert.ok(output === undefined || (output && expected), "--output requires --expected-version X.Y.Z");
+  const manifest = json(join(root, "package.json"));
+  const version = expected ?? manifest.version;
+  assert.match(version, stableVersion);
+  assert.equal(manifest.version, version, "Expected version does not match package.json");
   prepareScratch();
   const cwd = mkdtempSync(join(scratch, "pinkshift-pack-"));
   const created = ownedDirectory(cwd);
   try {
-    verify(cwd, output);
+    verify(cwd, output, version);
   } finally {
     ownedDirectory(dirname(scratch));
     ownedDirectory(scratch);

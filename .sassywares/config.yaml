@@ -1,0 +1,14 @@
+git:
+  repo: origin
+  base_map:
+    "*": main
+commit:
+  branch: new
+pr:
+  babysit: true
+  merge: false
+  delete_branch: false
+hooks:
+  pr:
+    "*":
+      after_merge: [pinkshift-release]
