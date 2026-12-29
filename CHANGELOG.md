@@ -2,7 +2,7 @@
 
 ## 0.1.0
 
-Pinkshift chooses a model for each Pi request. Start with one provider in `/model`: select its Pinkshift row, send a prompt, then run `/pinkshift explain` to see which model answered and why. Select a regular model to turn routing off.
+Pinkshift chooses a model only when you select Auto in Pi. Start with one provider in `/model`: select its Pinkshift row, send a prompt, then run `/pinkshift explain` to see which model answered and why. Select a regular model to turn routing off.
 
 - **Choose who sees your prompts.** Stay with one provider without enrolling, or use `/pinkshift` to enroll providers for `pinkshift-auto`. In that mode, conversation context can move between providers. Projects can narrow either mode.
 - **Keep follow-ups together.** Auto checks input support and context space before routing. It can switch as the workload changes, but won’t switch models during a tool exchange or summarize just to make a request fit.

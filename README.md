@@ -12,14 +12,14 @@ Choose a provider once. Pinkshift can use a lighter model for a greeting, switch
 
 You need Pi and a chat provider. Like other Pi extensions, Pinkshift runs with your user permissions.
 
-To install from npm and start Pi, run:
+For a published release, install from npm and start Pi:
 
 ```sh
 pi install npm:@sassywares/pinkshift
 pi
 ```
 
-If Pi is already open, use `/reload` instead of restarting. Installing Pinkshift doesn’t turn routing on.
+If Pi is already open, use `/reload` instead of restarting. Installing Pinkshift doesn’t turn routing on. To try an unpublished version, [run from a checkout](https://github.com/sassywares/pinkshift/blob/main/CONTRIBUTING.md#run-from-a-checkout).
 
 ## Try one provider
 
