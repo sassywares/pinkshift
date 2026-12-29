@@ -204,4 +204,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R14](revisions/R14-npm-distribution.md) | 2026-12-29 | scope | P1 | Prepare the public MIT-licensed Pi package and verify distribution | applied |
 | [R15](revisions/R15-release-readme.md) | 2026-12-29 | amend | P1, P2, P3, P4, P5 | Lead with installation and first use in the public README; link developer guidance | applied |
 | [R16](revisions/R16-release-automation.md) | 2026-12-29 | amend | P1 | Add release notes and GitHub Actions publishing for Pinkshift only | applied |
-| [R17](revisions/R17-tag-releases.md) | 2026-12-29 | amend | P1 | Standardize post-merge release tagging and trusted publication | open |
+| [R17](revisions/R17-tag-releases.md) | 2026-12-29 | amend | P1 | Standardize post-merge release tagging and trusted publication | applied |
