@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { prepareScratch, retain } from "../scripts/verify-package.mjs";
 
 const bytes = Buffer.from([0x1f, 0x8b, 0x08, 0x00, 0xff]);
@@ -17,6 +17,27 @@ beforeEach(() => {
 });
 
 afterEach(() => rmSync(dir, { recursive: true }));
+
+test("a future stable package needs a matching independent release version through the Pi smoke", () => {
+  const root = join(import.meta.dir, "..");
+  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  for (const path of [...manifest.files, "LICENSE", "README.md", "scripts/verify-package.mjs", "tests/fixtures/pinkshift-child.ts"]) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    copyFileSync(join(root, path), join(dir, path));
+  }
+  writeFileSync(join(dir, "package.json"), JSON.stringify({ ...manifest, version: "0.1.1" }));
+  symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
+  const verify = (...args: string[]) => Bun.spawnSync(["node", "scripts/verify-package.mjs", "--output", output, ...args], {
+    cwd: dir, timeout: 90_000, env: { PATH: process.env.PATH, PI_OFFLINE: "1", HOME: dir, TMPDIR: dir },
+  });
+  expect(verify().stderr.toString()).toContain("--output requires --expected-version");
+  expect(verify("--expected-version", "0.1.0").stderr.toString()).toContain("does not match package.json");
+  expect(existsSync(output)).toBe(false);
+  const result = verify("--expected-version", "0.1.1");
+  expect(result.exitCode, result.stderr.toString()).toBe(0);
+  expect(result.stdout.toString()).toContain("packed parent and delegated child both routed");
+  expect(result.stdout.toString()).toContain(`sha512-${createHash("sha512").update(readFileSync(output)).digest("base64")}`);
+}, 100_000);
 
 test("--output retains the exact verified bytes in a private file", () => {
   retain(archive, integrity, output);

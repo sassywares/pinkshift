@@ -23,11 +23,60 @@ Use disposable working and agent directories, fake credentials and synthetic pro
 
 ## Release Pinkshift
 
-Update `package.json`, the independent version in `scripts/verify-package.mjs` and [release notes](CHANGELOG.md) together. Finish documentation and plan close-out, review the PR, then merge **with history intact** into `main`. Confirm `sassywares/pinkshift` is public before publishing. Record the reviewed commit SHA. Release only `@sassywares/pinkshift`.
+Release only `@sassywares/pinkshift` from public `sassywares/pinkshift`. Include [release notes](CHANGELOG.md) for the intended stable version in the reviewed PR. Finish documentation and plan close-out and merge **with history intact** into `main`. Record the reviewed merge SHA. Serialize merges and releases: finish verification before starting another release.
+
+Protect `main` and `v*` tags with GitHub rulesets before the first tag. Restrict tag creation to release maintainers and prevent updates/deletions. Require review of `.github/workflows/publish.yml`, the verifier, hook and release tooling. The authorized release maintainer must be able to push the automatic version-only commit to `main` and the annotated tag. If policy forbids direct commits, include an explicit reviewed version bump in the PR instead; never force or disable protections. Use a normal maintainer Git identity that triggers Actions, not a workflow's `GITHUB_TOKEN`. Confirm both fetch and push URLs for `origin` identify this public repository.
+
+The repository vendors [sassy-release v2](https://github.com/sassywares/sassy-release/tree/cae23b881914d978189cf83852b119c4dd5d8c50) unchanged as `bin/release` (MIT notice alongside). **Do not run it directly**: it pushes even a non-main branch and doesn't know the bootstrap gate. Test the release chain offline with `PI_OFFLINE=1 timeout 180 bun test tests/release.test.ts tests/package-output.test.ts` after installing dependencies (Git, Bash, jq, Node 24, npm and Bun required). Git changes stay in disposable local repositories.
+
+### Trust the release hook before loading it
+
+**Maintainer prerequisite, not a check a PR can perform on itself:** never grant a PR checkout project trust or load its Sassy configuration or hooks by default. Use this procedure from an independently reviewed, immutable copy on protected public `main`, not instructions supplied by the PR. Use a trusted shell, PATH, Git configuration and machine, without repository overrides, redirects, preload modules or concurrent edits. Independently verify on GitHub the exact `https://github.com/sassywares/pinkshift/pull/<number>` from the hook, MERGED state, base repository and branch `sassywares/pinkshift:main`, head ref and full head SHA against the run. Record GitHub’s **merge commit** (not the head) as `REVIEWED_SHA`. Review that protected merge, including release code, before authorizing it. If this cannot be done before hook loading, **block automation** and use the maintainer fallback below. Never authorize untrusted forks or a different checkout’s hooks.
+
+From the run’s repository root in Bash, use this trusted definition. `pinkshift_release check` must pass **before** allowing Sassy to load project hooks. The check fetches the verified GitHub commit without updating local refs, and compares the checked-in, staged and on-disk hook files with its blobs. Use the installed Sassy `detect.sh --root <same project context> --project-skill pinkshift-release` resolver; require the exact checked root `.agents/skills/pinkshift-release/SKILL.md` and load only its result. Stop on any mismatch, unsafe path, error or missing trust; never substitute a nested, personal or native skill. The run modes repeat the checks and feed Node the reviewed dispatcher blob, never a PR module.
+
+```bash
+pinkshift_release() (
+  set -euo pipefail
+  export GIT_NO_REPLACE_OBJECTS=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0
+  [[ ${REVIEWED_SHA:?} =~ ^[0-9a-f]{40}$ ]] || exit 1
+  [[ $(pwd -P) == "$(git rev-parse --show-toplevel)" ]] || exit 1
+  fetch=$(git remote get-url --all origin) || exit 1
+  push=$(git remote get-url --push --all origin) || exit 1
+  for url in "$fetch" "$push"; do
+    [[ $url =~ ^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)sassywares/pinkshift(\.git)?$ ]] || exit 1
+  done
+  git fetch --no-tags --no-prune --no-recurse-submodules --no-auto-maintenance \
+    --no-write-fetch-head --refmap= origin "$REVIEWED_SHA" || exit 1
+  [[ $(git cat-file -t "$REVIEWED_SHA") == commit ]] || exit 1
+  skill=.agents/skills/pinkshift-release
+  dispatcher=$skill/scripts/after-merge.mjs
+  for path in .sassywares/config.yaml "$skill/SKILL.md" "$dispatcher" scripts/verify-package.mjs; do
+    [[ -f $path && ! -L $path ]] || exit 1
+    trusted=$(git rev-parse --verify "$REVIEWED_SHA:$path") || exit 1
+    committed=$(git rev-parse --verify "HEAD:$path") || exit 1
+    staged=$(git rev-parse --verify ":$path") || exit 1
+    actual=$(git hash-object --no-filters -- "$path") || exit 1
+    [[ $committed == "$trusted" && $staged == "$trusted" && $actual == "$trusted" ]] || {
+      echo "Untrusted checkout: $path" >&2; exit 1;
+    }
+  done
+  case ${1:?} in
+    check) exit 0 ;;
+    run) set -- ;;
+    bootstrap) set -- --bootstrap-integrity "${INTEGRITY:?}" ;;
+    *) exit 1 ;;
+  esac
+  source=$(git cat-file blob "$REVIEWED_SHA:$dispatcher") || exit 1
+  node --input-type=module - --base main --merged "$REVIEWED_SHA" "$@" <<<"$source"
+)
+```
+
+Run each command alone and stop on failure (do not suppress Bash `errexit` with a conditional). Require owned, non-symlink `/tmp/sassywares` and `scratch` directories without group or other write access. Create missing directories with `umask 077` before starting.
 
 ### First publication: 0.1.0
 
-Use a clean checkout at that exact public `main` tip, Node 24, npm ≥11.5.1 and Bun. An authorized maintainer must publish interactively. **Do not dispatch Actions for this version.** A scoped registry can override `--registry`. In the same shell and checkout, require `@sassywares:registry` to be unset or point to public npm before querying, authenticating or publishing. Keep shell tracing off and never share npm configuration or credentials.
+**Publish first, tag second.** Freeze `main` at the reviewed public tip. Reproduce the Actions build on **Ubuntu 24.04 x86-64**, official **Node 24.22.1** with bundled **npm 11.19.1** and **Bun 1.3.10**. Use two independent fresh, clean checkouts of that exact SHA with `core.autocrlf=false`, LF, original file modes, no filters or local overrides and `umask 022`. Do not substitute another platform or packer. The post-merge hook blocks while `v0.1.0` is missing. An authorized maintainer must publish interactively; neither the hook nor Actions can bootstrap npm. A scoped registry can override `--registry`. In the same shell and checkout, require `@sassywares:registry` to be unset or point to public npm before querying, authenticating or publishing. Keep shell tracing off and never share npm configuration or credentials.
 
 ```sh
 check_registry() (
@@ -40,14 +89,28 @@ check_registry() (
 check_registry && npm view @sassywares/pinkshift@0.1.0 version --registry=https://registry.npmjs.org/
 ```
 
-Proceed only on a confirmed missing version, not a configuration, authentication or network error.
+Proceed only on a confirmed missing version, not a configuration, authentication or network error. Set `SECOND_CHECKOUT` to the independent checkout’s absolute path. Compare both verified archives **before** the irreversible publication; any difference blocks release, even if the file lists agree.
 
-```sh
-bun install --frozen-lockfile --ignore-scripts
-(umask 077 && mkdir -p /tmp/sassywares/scratch)
-PI_OFFLINE=1 timeout 300 bun test
+```bash
+set -euo pipefail
+umask 022
+test "$(node -v)" = v24.22.1
+test "$(npm --version)" = 11.19.1
+test "$(bun --version)" = 1.3.10
 release=$(mktemp -d /tmp/sassywares/scratch/release.XXXXXXXX)
-PI_OFFLINE=1 timeout 120 node scripts/verify-package.mjs --output "$release/pinkshift.tgz"
+pack_bootstrap() (
+  cd "$1"
+  test "$(git rev-parse HEAD)" = "${REVIEWED_SHA:?}"
+  status=$(git status --porcelain --ignored)
+  test -z "$status"
+  git ls-files --eol | awk '$2 == "w/crlf" || $2 == "w/mixed" { exit 1 }'
+  bun install --frozen-lockfile --ignore-scripts
+  PI_OFFLINE=1 timeout 300 bun test
+  PI_OFFLINE=1 timeout 120 node scripts/verify-package.mjs --expected-version 0.1.0 --output "$2"
+)
+pack_bootstrap . "$release/pinkshift.tgz"
+pack_bootstrap "${SECOND_CHECKOUT:?}" "$release/second.tgz"
+cmp "$release/pinkshift.tgz" "$release/second.tgz"
 ```
 
 Stop on any failure. Save the printed `sha512-…` integrity. `--output` requires a new `.tgz` under `/tmp/sassywares/scratch` with existing, owned, non-symlink parents that aren’t group- or world-writable. Without it, the verifier deletes the archive. Authenticate with `check_registry && npm login --registry=https://registry.npmjs.org/` and confirm the account with `check_registry && npm whoami --registry=https://registry.npmjs.org/`. Immediately before publishing, recheck that anonymous [public main](https://api.github.com/repos/sassywares/pinkshift/git/ref/heads/main) still names `git rev-parse HEAD` and that the version is absent. Publish **that file**, not the directory; complete npm’s authentication challenge:
@@ -56,17 +119,34 @@ Stop on any failure. Save the printed `sha512-…` integrity. `--output` require
 check_registry && npm publish "$release/pinkshift.tgz" --ignore-scripts --access public --registry=https://registry.npmjs.org/
 ```
 
+Wait for `check_registry && npm view @sassywares/pinkshift@0.1.0 name version dist.integrity --registry=https://registry.npmjs.org/` to confirm the tested bytes. If `main` moved or integrity differs, **stop**. Set `REVIEWED_SHA` to the recorded full 40-hex SHA and `INTEGRITY` to the verifier's saved `sha512-…` (not a value copied from npm). Only now create the first tag:
+
+```sh
+pinkshift_release bootstrap
+```
+
+The dispatcher requires that exact tip and matching public registry bytes. The `v0.1.0` push verifies the package, confirms npm already has it and skips the OIDC job. No trusted publisher connection is needed for this tag.
+
 ### Subsequent stable versions
 
-1. Protect `main` and create a GitHub environment named `npm`, restricted to `main` with required release reviewers. Review changes to `.github/workflows/publish.yml` and the verifier as release-critical code.
+1. Create a GitHub environment named `npm` with required release reviewers. Under deployment branches and tags choose **Selected branches and tags** and add a **tag** rule `v*`, not a branch rule for `main`. Require the tag ruleset above: unprotected tags are not eligible.
 2. When the next version is ready, open the npm package’s **Settings → Trusted Publisher → GitHub Actions**. Enter owner `sassywares`, repository `pinkshift`, workflow filename `publish.yml` (no path) and environment `npm`. Explicitly allow **`npm publish`**; staging alone isn’t enough. Dist-tag management is not needed. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) requires the first successful use within two days of setup. Recreate expired or incorrect connections. Do not add npm tokens or repository secrets.
-3. In **Actions → Publish Pinkshift → Run workflow**, choose `main` and enter the exact new stable version, e.g. `0.1.1`, without `v`. Pushes, tags and GitHub releases do not publish. Before approving the environment, check the SHA, version, tests and printed integrity. The separate GitHub-hosted OIDC job checks those bytes, npm’s published versions and the current public `main` tip, then publishes without installing dependencies or executing package scripts.
+3. When Sassy observes a merged PR targeting `main`, `.sassywares/config.yaml` routes `after_merge` to the project `pinkshift-release` skill. This does not authorize merging. Require the [maintainer trust checks](#trust-the-release-hook-before-loading-it) first. The dispatcher serializes locally, rejects dirty, ahead or diverged local `main`, and runs only in a private disposable clone of verified `origin/main` attached to `main`. It never updates the run’s index, branches, tags or worktrees. **A GitHub-only merge does not run this hook.** After the same independent PR and trust checks, a maintainer can run the reviewed dispatcher from a trusted checkout:
+
+   ```sh
+   pinkshift_release run
+   ```
+
+4. `bin/release` tags an explicitly higher stable `package.json` version as-is. Otherwise it compares against the highest release tag and commits a patch bump for consumer changes, including `README.md`, `LICENSE`, the catalog, source and **all three shipped docs**. `bin/release-ignore` excludes plans, tooling, tests, notes and other internal files. Ignored-only changes and clean retries do nothing. Keep the ignore list aligned with the package inventory. No verifier constant needs changing: release checks pin the tag version independently, while an ordinary local smoke follows the manifest.
+5. The protected `vX.Y.Z` push starts **Actions → Publish Pinkshift**. Before approving `npm`, review the tag commit, workflow, version, tests and logged integrity. The read-only job checks the tag peels to the tested commit on public `main` history, then packs, installs and exercises one archive. Matching published versions skip approval. The isolated GitHub-hosted OIDC job rechecks the same archive, live tag and ancestry and public registry after approval; it refuses registry errors and `latest` rollback. It publishes only that tarball without checkout, dependency installation or package scripts, then checks the published version and integrity.
 
 ### Finish or recover
 
-After npm succeeds, create the GitHub release (`v0.1.0` for the first release) at the recorded SHA using that version’s changelog entry. Independently check `npm view @sassywares/pinkshift@0.1.0 name version dist.integrity dist.tarball --registry=https://registry.npmjs.org/` (substitute the released version). Compare integrity with the verifier log, check provenance for OIDC releases, and test `pi install npm:@sassywares/pinkshift@0.1.0` in a disposable Pi setup. Confirm [the raw catalog](https://raw.githubusercontent.com/sassywares/pinkshift/main/catalog/v1.json) returns anonymous HTTPS 200 without redirects and matches `catalog/v1.json` on public `main` byte for byte.
+After npm and tag verification succeed, create the GitHub release using the **existing tag** and that version’s changelog entry. An automatic patch tag points to the version commit, not its parent merge. Independently check `npm view @sassywares/pinkshift@0.1.0 name version dist.integrity dist.tarball --registry=https://registry.npmjs.org/` (substitute the released version). Compare integrity with the verifier log, check provenance for OIDC releases, and test `pi install npm:@sassywares/pinkshift@0.1.0` in a disposable Pi setup. Confirm [the raw catalog](https://raw.githubusercontent.com/sassywares/pinkshift/main/catalog/v1.json) returns anonymous HTTPS 200 without redirects and matches `catalog/v1.json` on public `main` byte for byte.
 
-If publication fails or times out, check the registry before doing anything else. If the version exists with matching integrity, finish only missing release or verification steps. Never republish it. If bytes differ, stop and investigate; fixes require a new version. If absence is confirmed, correct the failure, recheck `main` and restart verification (a fresh dispatch for Actions). Don’t bypass failed OIDC checks with a token.
+If publication fails or times out, check the registry before doing anything else. If the version exists with matching integrity, finish only missing steps. Never republish it. If bytes differ, stop and investigate; fixes require a new version. A delayed registry update may fail the final check. Wait for visibility and **re-run all jobs** on the original tag run (artifacts are attempt-specific). If absence is confirmed, correct the failure and repeat the applicable full verification, including interactive authorization for bootstrap. Never bypass failed OIDC checks with a token.
+
+If a tag push failed, inspect public refs and the reported private pending tag under `/tmp/sassywares/scratch`. Retry the same command with the original reviewed SHA; only that exact main tip or its sole version-only automatic patch commit is eligible. A matching pending tag is reused if remote tags are unchanged. A later merge requires its own review and observation. After a rejected branch push, dirty, ahead or diverged checkout, inspect and reconcile manually before retrying. An existing `pinkshift-release.lock` blocks dispatch; after interruption verify no release is running and inspect any private clone and public refs before manual cleanup. Never reset another checkout, move a public tag or manufacture a replacement to retrigger Actions. If there was no run, investigate tag protections and trigger permissions before proceeding.
 
 ## Enrollment and selection
 

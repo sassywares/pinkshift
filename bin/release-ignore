@@ -1,0 +1,18 @@
+# Replaces sassy-release's defaults. Keep package.json, README.md, LICENSE,
+# src/, catalog/ and the three docs in package.json's files list releasable.
+docs/plans/
+docs/solutions/
+docs/concepts.md
+tests/
+scripts/
+bin/
+.agents/
+.claude/
+.github/
+.sassywares/
+.gitignore
+AGENTS.md
+CLAUDE.md
+bun.lock
+CHANGELOG.md
+CONTRIBUTING.md
