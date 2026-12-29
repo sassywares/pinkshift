@@ -3,12 +3,12 @@ artifact: revision
 r: 16
 date: 2026-12-29
 generated_by: sassy-plan@0.19.13
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: [R14, R15]
 phases: [P1]
-commit: null
+commit: dd3ca29ad574c6bd6cfe317272d2d945936dc837
 ---
 
 # R16 — Release notes and GitHub Actions publishing
@@ -34,3 +34,5 @@ commit: null
   - Confirmed: ship only Pinkshift; no changes to the companion repository.
 
 ## Recorded
+
+- R16.1 applied: prepared the 0.1.0 release notes, added retention and integrity checks for the smoke-tested tarball, and a manually triggered GitHub Actions workflow for subsequent npm releases with trusted publishing. The standalone suite passed 122 tests with the optional companion check skipped. The first registry publish and public checks remain separate delivery actions. No companion changes.
