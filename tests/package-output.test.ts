@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -46,8 +47,14 @@ test("--output retains the exact verified bytes in a private file", () => {
 });
 
 test("--output rejects changed bytes before creating the output", () => {
-  writeFileSync(archive, "changed after packing");
-  expect(() => retain(archive, integrity, output)).toThrow(/sha512-/);
+  const changed = "changed after packing";
+  writeFileSync(archive, changed);
+  assert.throws(() => retain(archive, integrity, output), {
+    code: "ERR_ASSERTION",
+    operator: "strictEqual",
+    actual: `sha512-${createHash("sha512").update(changed).digest("base64")}`,
+    expected: integrity,
+  });
   expect(existsSync(output)).toBe(false);
 });
 
