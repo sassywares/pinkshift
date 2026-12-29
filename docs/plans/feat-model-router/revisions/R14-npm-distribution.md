@@ -3,12 +3,12 @@ artifact: revision
 r: 14
 date: 2026-12-29
 generated_by: sassy-plan@0.19.13
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: []
 phases: [P1]
-commit: null
+commit: 402bab59c1934f882046cf75f281442ca9cdef5c
 ---
 
 # R14 — Prepare Pinkshift for public npm distribution
@@ -34,3 +34,5 @@ commit: null
   - Confirmed: prepare the public package and MIT license, inspect distribution and verify clean installation. Public GitHub visibility is authorized after disclosure review; publication follows the separate shipping gate. No companion release or history rewrite is implied.
 
 ## Recorded
+
+- R14.1 applied locally: D16 and P1 now specify `@sassywares/pinkshift@0.1.0` and the public MIT distribution. The packed artifact passed the independent inventory check and offline Pi-managed source resolution; both parent and delegated child used the expected fake model. No runtime selection changes. Public delivery and registry verification remain shipping steps, subject to resolving the disclosure review.

@@ -201,4 +201,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R11](revisions/R11-capability-evidence.md) | 2026-12-28 | gap, amend | P4 | Rank by task quality with a bundled and refreshable capability catalog | applied |
 | [R12](revisions/R12-turn-affinity.md) | 2026-12-28 | gap, amend | P4 | Reassess user turns and switch only for material changes or proven shortfalls | applied |
 | [R13](revisions/R13-readable-explanations.md) | 2026-12-28 | amend | P4, P5 | Split routing explanations into a compact summary and grouped full diagnostics | applied |
-| [R14](revisions/R14-npm-distribution.md) | 2026-12-29 | scope | P1 | Prepare the public MIT-licensed Pi package and verify distribution | open |
+| [R14](revisions/R14-npm-distribution.md) | 2026-12-29 | scope | P1 | Prepare the public MIT-licensed Pi package and verify distribution | applied |
