@@ -21,6 +21,53 @@ Use disposable working and agent directories, fake credentials and synthetic pro
 - **Routing:** See [catalog evidence, switching rules and refresh trust](docs/catalog.md) and the [synthetic benchmark](docs/p4-synthetic-benchmark.md) for test and build commands, estimates and limits. Classifier output allowances are estimates: the typed SDK exposes no output-token cap. A timeout does not establish cancellation or zero cost.
 - **Companions:** See [delegation contracts and offline check](docs/delegation-integration.md) and [Usage footer events](docs/delegation-integration.md#usage-footer-contract). Test publication and rendering separately.
 
+## Release Pinkshift
+
+Update `package.json`, the independent version in `scripts/verify-package.mjs` and [release notes](CHANGELOG.md) together. Finish documentation and plan close-out, review the PR, then merge **with history intact** into `main`. Confirm `sassywares/pinkshift` is public before publishing. Record the reviewed commit SHA. Release only `@sassywares/pinkshift`.
+
+### First publication: 0.1.0
+
+Use a clean checkout at that exact public `main` tip, Node 24, npm ≥11.5.1 and Bun. An authorized maintainer must publish interactively. **Do not dispatch Actions for this version.** A scoped registry can override `--registry`. In the same shell and checkout, require `@sassywares:registry` to be unset or point to public npm before querying, authenticating or publishing. Keep shell tracing off and never share npm configuration or credentials.
+
+```sh
+check_registry() (
+  scoped=$(npm config get '@sassywares:registry') || exit 1
+  case "$scoped" in
+    undefined|https://registry.npmjs.org/|https://registry.npmjs.org) ;;
+    *) echo 'Unexpected @sassywares registry; stop.' >&2; exit 1 ;;
+  esac
+)
+check_registry && npm view @sassywares/pinkshift@0.1.0 version --registry=https://registry.npmjs.org/
+```
+
+Proceed only on a confirmed missing version, not a configuration, authentication or network error.
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+(umask 077 && mkdir -p /tmp/sassywares/scratch)
+PI_OFFLINE=1 timeout 300 bun test
+release=$(mktemp -d /tmp/sassywares/scratch/release.XXXXXXXX)
+PI_OFFLINE=1 timeout 120 node scripts/verify-package.mjs --output "$release/pinkshift.tgz"
+```
+
+Stop on any failure. Save the printed `sha512-…` integrity. `--output` requires a new `.tgz` under `/tmp/sassywares/scratch` with existing, owned, non-symlink parents that aren’t group- or world-writable. Without it, the verifier deletes the archive. Authenticate with `check_registry && npm login --registry=https://registry.npmjs.org/` and confirm the account with `check_registry && npm whoami --registry=https://registry.npmjs.org/`. Immediately before publishing, recheck that anonymous [public main](https://api.github.com/repos/sassywares/pinkshift/git/ref/heads/main) still names `git rev-parse HEAD` and that the version is absent. Publish **that file**, not the directory; complete npm’s authentication challenge:
+
+```sh
+check_registry && npm publish "$release/pinkshift.tgz" --ignore-scripts --access public --registry=https://registry.npmjs.org/
+```
+
+### Subsequent stable versions
+
+1. Protect `main` and create a GitHub environment named `npm`, restricted to `main` with required release reviewers. Review changes to `.github/workflows/publish.yml` and the verifier as release-critical code.
+2. When the next version is ready, open the npm package’s **Settings → Trusted Publisher → GitHub Actions**. Enter owner `sassywares`, repository `pinkshift`, workflow filename `publish.yml` (no path) and environment `npm`. Explicitly allow **`npm publish`**; staging alone isn’t enough. Dist-tag management is not needed. [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) requires the first successful use within two days of setup. Recreate expired or incorrect connections. Do not add npm tokens or repository secrets.
+3. In **Actions → Publish Pinkshift → Run workflow**, choose `main` and enter the exact new stable version, e.g. `0.1.1`, without `v`. Pushes, tags and GitHub releases do not publish. Before approving the environment, check the SHA, version, tests and printed integrity. The separate GitHub-hosted OIDC job checks those bytes, npm’s published versions and the current public `main` tip, then publishes without installing dependencies or executing package scripts.
+
+### Finish or recover
+
+After npm succeeds, create the GitHub release (`v0.1.0` for the first release) at the recorded SHA using that version’s changelog entry. Independently check `npm view @sassywares/pinkshift@0.1.0 name version dist.integrity dist.tarball --registry=https://registry.npmjs.org/` (substitute the released version). Compare integrity with the verifier log, check provenance for OIDC releases, and test `pi install npm:@sassywares/pinkshift@0.1.0` in a disposable Pi setup. Confirm [the raw catalog](https://raw.githubusercontent.com/sassywares/pinkshift/main/catalog/v1.json) returns anonymous HTTPS 200 without redirects and matches `catalog/v1.json` on public `main` byte for byte.
+
+If publication fails or times out, check the registry before doing anything else. If the version exists with matching integrity, finish only missing release or verification steps. Never republish it. If bytes differ, stop and investigate; fixes require a new version. If absence is confirmed, correct the failure, recheck `main` and restart verification (a fresh dispatch for Actions). Don’t bypass failed OIDC checks with a token.
+
 ## Enrollment and selection
 
 `/pinkshift` and `/pinkshift enroll` require the interactive terminal. With no available choices, the command leaves enrollment unchanged. Simultaneous saves and edits based on stale data are rejected; reopen the dialog to try again. Unavailable providers remain enrolled but hidden. Deleting a disconnected provider’s physical ID from the `providers` array removes it without reconnecting.

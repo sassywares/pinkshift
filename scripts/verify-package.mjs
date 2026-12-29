@@ -1,7 +1,8 @@
 // Run with `npm run verify:package` after installing the pinned Pi development host.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,7 +34,7 @@ function ownedDirectory(path) {
   return stat;
 }
 
-function prepareScratch() {
+export function prepareScratch() {
   const stat = lstatSync(tmp);
   assert.ok(stat.isDirectory() && (stat.uid === 0 || stat.uid === process.getuid()) &&
     (!(stat.mode & 0o022) || (stat.mode & 0o1000)), `Unsafe temp parent: ${tmp}`);
@@ -46,7 +47,24 @@ function prepareScratch() {
   }
 }
 
-function verify(cwd) {
+export function retain(archive, integrity, output) {
+  // Accept the OS /tmp alias, but never descend through a symlink in scratch.
+  const target = resolve(output).replace(/^\/tmp\//, `${tmp}/`);
+  assert.ok(target.startsWith(scratch + sep) && target.endsWith(".tgz"), `Expected a new .tgz under ${scratch}`);
+  let parent = scratch;
+  ownedDirectory(dirname(scratch));
+  ownedDirectory(parent);
+  for (const part of target.slice(scratch.length + 1).split(sep).slice(0, -1)) {
+    parent = join(parent, part);
+    ownedDirectory(parent);
+  }
+  const bytes = readFileSync(archive);
+  assert.equal(`sha512-${createHash("sha512").update(bytes).digest("base64")}`, integrity);
+  writeFileSync(target, bytes, { flag: "wx", mode: 0o600 });
+  console.log(`Verified ${target}\n${integrity}`);
+}
+
+function verify(cwd, output) {
   const env = {
     PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd,
     PI_CODING_AGENT_DIR: join(cwd, "agent"), PI_OFFLINE: "1", PI_SUBAGENT_TELEMETRY: "off",
@@ -69,10 +87,11 @@ function verify(cwd) {
 
   // Seed Pi's user-scope managed prefix from the tarball, not the registry. Its
   // legacy `npm root -g` fallback also points inside this disposable workspace.
+  const archive = join(cwd, pack.filename);
   const prefix = join(env.PI_CODING_AGENT_DIR, "npm");
   mkdirSync(prefix, { recursive: true });
   npm("install", "--prefix", prefix, "--legacy-peer-deps", "--no-audit", "--no-fund",
-    "--no-save", "--package-lock=false", join(cwd, pack.filename));
+    "--no-save", "--package-lock=false", archive);
   const installed = join(prefix, "node_modules", name);
   assert.equal(realpathSync(installed), installed);
   const pkg = json(join(installed, "package.json"));
@@ -80,7 +99,9 @@ function verify(cwd) {
   assert.equal(pkg.version, version);
   assert.deepEqual(pkg.files.toSorted(), approvedFiles);
   assert.equal(pkg.license, "MIT");
-  assert.ok(!pkg.private && pkg.publishConfig.access === "public" && pkg.keywords.includes("pi-package"));
+  assert.ok(!pkg.private && pkg.keywords.includes("pi-package"));
+  assert.deepEqual(pkg.publishConfig, { access: "public" });
+  assert.equal(pkg.repository.url, "git+https://github.com/sassywares/pinkshift.git");
   assert.deepEqual(pkg.pi.extensions, ["./src/index.ts"]);
   assert.deepEqual(pkg.peerDependencies, Object.fromEntries(peers.map(peer => [peer, "*"])));
   assert.deepEqual(Object.keys(pkg.dependencies ?? {}), []);
@@ -95,6 +116,7 @@ function verify(cwd) {
   copyFileSync(join(root, "tests/fixtures/pinkshift-child.ts"), join(cwd, "fake.ts"));
   // Start Pi in a new process so even import-time lookups see only the scratch environment.
   process.stdout.write(run(process.execPath, [import.meta.filename, "--smoke"], cwd, env));
+  if (output) retain(archive, pack.integrity, output);
 }
 
 async function smoke() {
@@ -166,14 +188,16 @@ async function smoke() {
   }
 }
 
-if (process.argv[2] === "--smoke") {
-  await smoke();
-} else {
+async function main() {
+  if (process.argv[2] === "--smoke") return smoke();
+  const [, , flag, output] = process.argv;
+  assert.ok(process.argv.length === 2 || (process.argv.length === 4 && flag === "--output" && output),
+    "Usage: node scripts/verify-package.mjs [--output /tmp/sassywares/scratch/new.tgz]");
   prepareScratch();
   const cwd = mkdtempSync(join(scratch, "pinkshift-pack-"));
   const created = ownedDirectory(cwd);
   try {
-    verify(cwd);
+    verify(cwd, output);
   } finally {
     ownedDirectory(dirname(scratch));
     ownedDirectory(scratch);
@@ -182,3 +206,5 @@ if (process.argv[2] === "--smoke") {
     rmSync(cwd, { recursive: true });
   }
 }
+
+if (import.meta.main ?? process.argv[1] === import.meta.filename) await main();
