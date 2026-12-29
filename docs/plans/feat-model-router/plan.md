@@ -41,7 +41,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 
 - D15: Restrict historical investigation to local aggregate metadata, not task briefs, prompts, message bodies, tool payloads, errors or credentials. Compare public router implementations and inspect Pi’s installed runtime without changing the checkout, settings or model assignments (user selected B).
 
-- D16: Name the independent Pi model router Pinkshift. Focus this project on building the router; keep language and identity notes separate and lightweight (user-directed). Repository ownership was settled in D17; the npm package identifier is still proposed.
+- D16: Name the independent Pi model router Pinkshift. Focus this project on building the router; keep language and identity notes separate and lightweight (user-directed). Repository ownership was settled in D17; publish `@sassywares/pinkshift@0.1.0` publicly under MIT, with public GitHub source after disclosure review. (R14, user confirmed)
 
 - D17: Continue planning and building in the independent `sassywares/pinkshift` repository (user confirmed). Keep the Sassywares brand handoff separate from the router. The existing `sassy-pi-extensions` repository remains a reference, not the implementation destination.
 
@@ -96,7 +96,7 @@ Investigate how a single Auto selection could choose models for the main orchest
 **Work (vertical):**
 - Register through Pi’s public extension API; filter for permitted provider, authentication, physical model, input, and context eligibility before ranking. Respect project restrictions. Keep manual model choices intact. Include disposable SDK fixtures, a clean-install guide and a named test procedure.
 
-**Done when:** The 272K → 1M → 272K fixture avoids a premature downshift and the no-fit behavior matches the confirmed policy. A physical selection is unaffected. Group Pinkshift models where Pi permits. Use matching IDs and names `pinkshift-auto` and `pinkshift-<provider>` so the native provider badge is the only suffix. Exclude unconfigured providers, preserve scoped and general permissions, physical selections, collision safety and footer labels. (R08)
+**Done when:** The 272K → 1M → 272K fixture avoids a premature downshift and the no-fit behavior matches the confirmed policy. A physical selection is unaffected. Group Pinkshift models where Pi permits. Use matching IDs and names `pinkshift-auto` and `pinkshift-<provider>` so the native provider badge is the only suffix. Exclude unconfigured providers, preserve scoped and general permissions, physical selections, collision safety and footer labels. (R08) Verify the public Pi package includes the router and bundled catalog, declares the host peers and license, and loads from a clean local tarball installation before publishing. Verify the public package again after delivery. (R14)
 
 #### QA — P1 (Manual)
 
@@ -201,3 +201,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R11](revisions/R11-capability-evidence.md) | 2026-12-28 | gap, amend | P4 | Rank by task quality with a bundled and refreshable capability catalog | applied |
 | [R12](revisions/R12-turn-affinity.md) | 2026-12-28 | gap, amend | P4 | Reassess user turns and switch only for material changes or proven shortfalls | applied |
 | [R13](revisions/R13-readable-explanations.md) | 2026-12-28 | amend | P4, P5 | Split routing explanations into a compact summary and grouped full diagnostics | applied |
+| [R14](revisions/R14-npm-distribution.md) | 2026-12-29 | scope | P1 | Prepare the public MIT-licensed Pi package and verify distribution | open |

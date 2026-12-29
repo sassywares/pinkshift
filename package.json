@@ -1,10 +1,46 @@
 {
-  "name": "pinkshift",
+  "name": "@sassywares/pinkshift",
   "version": "0.1.0",
-  "private": true,
+  "description": "Route Pi requests across enrolled providers or stay with one provider, without changing manual model selections.",
+  "author": "Sassywares",
+  "license": "MIT",
+  "keywords": ["pi-package", "pi-extension", "model-routing"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sassywares/pinkshift.git"
+  },
+  "homepage": "https://github.com/sassywares/pinkshift#readme",
+  "bugs": { "url": "https://github.com/sassywares/pinkshift/issues" },
+  "publishConfig": { "access": "public" },
   "type": "module",
-  "files": ["src", "catalog", "docs/*.md"],
-  "scripts": { "test": "bun test" },
+  "files": [
+    "src/affinity.ts",
+    "src/budget.ts",
+    "src/capabilities.ts",
+    "src/catalog-refresh.ts",
+    "src/catalog.ts",
+    "src/child.ts",
+    "src/delegation.ts",
+    "src/enrollment.ts",
+    "src/explanation.ts",
+    "src/index.ts",
+    "src/learning.ts",
+    "src/models.ts",
+    "src/ranking.ts",
+    "catalog/v1.json",
+    "docs/catalog.md",
+    "docs/delegation-integration.md",
+    "docs/p4-synthetic-benchmark.md"
+  ],
+  "scripts": {
+    "test": "bun test",
+    "verify:package": "node scripts/verify-package.mjs"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  },
   "devDependencies": {
     "@earendil-works/pi-ai": "1.11.0",
     "@earendil-works/pi-coding-agent": "1.11.0",
