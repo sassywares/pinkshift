@@ -3,12 +3,12 @@ artifact: revision
 r: 15
 date: 2026-12-29
 generated_by: sassy-plan@0.19.13
-status: open
+status: applied
 confirmed: true
 supersedes: []
 depends_on: [R14]
 phases: [P1, P2, P3, P4, P5]
-commit: null
+commit: ba4ac3dfeb50f6a76e8addb3704a9c5b1310effc
 ---
 
 # R15 — Write an installation-first README
@@ -34,3 +34,5 @@ commit: null
   - Confirmed: product-first README with npm, license and tested compatibility badges, terminal examples, linked developer guidance, contributing and MIT license. No changes to routing or release permissions.
 
 ## Recorded
+
+- R15.1 applied: installation-first README, scoped quick start, Auto enrollment, worked example, commands, privacy and costs, safety, companion requirements, and removal. Moved contributor setup and QA into CONTRIBUTING.md and linked supporting documentation. No routing changes. Local link checks, offline tarball verification with parent and child, and all 116 offline tests passed. Registry and external checks remain release steps.

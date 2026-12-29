@@ -202,4 +202,4 @@ Investigate how a single Auto selection could choose models for the main orchest
 | [R12](revisions/R12-turn-affinity.md) | 2026-12-28 | gap, amend | P4 | Reassess user turns and switch only for material changes or proven shortfalls | applied |
 | [R13](revisions/R13-readable-explanations.md) | 2026-12-28 | amend | P4, P5 | Split routing explanations into a compact summary and grouped full diagnostics | applied |
 | [R14](revisions/R14-npm-distribution.md) | 2026-12-29 | scope | P1 | Prepare the public MIT-licensed Pi package and verify distribution | applied |
-| [R15](revisions/R15-release-readme.md) | 2026-12-29 | amend | P1, P2, P3, P4, P5 | Lead with installation and first use in the public README; link developer guidance | open |
+| [R15](revisions/R15-release-readme.md) | 2026-12-29 | amend | P1, P2, P3, P4, P5 | Lead with installation and first use in the public README; link developer guidance | applied |
