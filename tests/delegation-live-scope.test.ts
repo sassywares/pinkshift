@@ -1,3 +1,5 @@
+import { isolatedHome } from "./isolated-home.ts";
+isolatedHome();
 import { expect, spyOn, test } from "bun:test";
 import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,10 +33,11 @@ test("child preparation rechecks parent enrollment and both project restrictions
       find: (p: string, id: string) => catalog.find(m => m.provider === p && m.id === id) };
     const handlers = new Map<string, Function>();
     pinkshift({ events, on: (n: string, f: Function) => handlers.set(n, f), registerCommand: () => {},
+      unregisterVirtualModel: (provider: string, id: string) => catalog.splice(catalog.indexOf(registry.find(provider, id)), 1),
       registerVirtualModel: (m: any) => catalog.push({ ...m, api: "pi-virtual" }) } as never, host);
     const ctx = { modelRegistry: registry, model: undefined as any };
     await handlers.get("session_start")!({}, ctx);
-    const general = ctx.model = registry.find("pinkshift", "pinkshift-auto");
+    const general = ctx.model = registry.find("sassywares", "pinkshift");
     const request = (model: any, selection: any = { kind: "auto" }) => {
       let result: any;
       events.emit("pinkshift:prepare-child", { model, selection, cwd: child, reply: (value: any) => { result = value; } });
@@ -61,12 +64,12 @@ test("child preparation rechecks parent enrollment and both project restrictions
     ctx.model = models[0];
     expect(request(ctx.model)).toBeUndefined();
     expect(request(general).error).toContain("changed");
-    ctx.model = registry.find("pinkshift", "pinkshift-b");
+    ctx.model = registry.find("sassywares", "pinkshift-b");
     expect(request(ctx.model).error).toContain("no active Auto");
     ctx.model = general;
     catalog[catalog.indexOf(general)] = { ...general };
     expect(request(general).error).toContain("changed");
-    expect(request(registry.find("pinkshift", "pinkshift-auto"))).toBeUndefined();
+    expect(request(registry.find("sassywares", "pinkshift"))).toBeUndefined();
   } finally {
     host.close();
     if (old === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = old;

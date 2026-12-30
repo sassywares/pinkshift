@@ -18,6 +18,7 @@ The second command loads the source for one invocation. For interactive routing,
 Use disposable working and agent directories, fake credentials and synthetic providers for QA. `PI_OFFLINE=1` alone does not disable inference. Commands below assume a shell with `timeout`.
 
 - **Package:** `PI_OFFLINE=1 timeout 120 node scripts/verify-package.mjs` checks the exact tarball inventory, installs it in a disposable Pi prefix and routes a fake parent and delegated child. This is not a registry install or publication check.
+- **Resume:** `PI_OFFLINE=1 timeout 120 bun test tests/resume.test.ts` runs separate offline Pi processes with fake inference and isolated homes. It uses `~/.pi/agent/bin/pi` when installed, otherwise the pinned CLI.
 - **Routing:** See [catalog evidence, switching rules and refresh trust](docs/catalog.md) and the [synthetic benchmark](docs/p4-synthetic-benchmark.md) for test and build commands, estimates and limits. Classifier output allowances are estimates: the typed SDK exposes no output-token cap. A timeout does not establish cancellation or zero cost.
 - **Companions:** See [delegation contracts and offline check](docs/delegation-integration.md) and [Usage footer events](docs/delegation-integration.md#usage-footer-contract). Test publication and rendering separately.
 
@@ -158,18 +159,22 @@ In Pi 1.11, Pinkshift uses the same ID and name so `/model` shows just the ID an
 
 | Picker row | Selection ID |
 | --- | --- |
-| `pinkshift-auto [pinkshift]` | `pinkshift/pinkshift-auto` |
-| `pinkshift-anthropic [pinkshift]` | `pinkshift/pinkshift-anthropic` |
-| `pinkshift-deepseek [pinkshift]` | `pinkshift/pinkshift-deepseek` |
-| `pinkshift-openai-codex [pinkshift]` | `pinkshift/pinkshift-openai-codex` |
+| `pinkshift [sassywares]` | `sassywares/pinkshift` |
+| `pinkshift-anthropic [sassywares]` | `sassywares/pinkshift-anthropic` |
+| `pinkshift-deepseek [sassywares]` | `sassywares/pinkshift-deepseek` |
+| `pinkshift-openai-codex [sassywares]` | `sassywares/pinkshift-openai-codex` |
 
 Only the general row is unconditional. Each scoped row requires a configured provider with an available physical chat model in Pi’s snapshot, not merely a catalog listing. After changing credentials, open `/pinkshift` (Esc leaves enrollment unchanged) or reload to refresh the group. Pinkshift also checks on session start and model selection; Pi exposes no login/logout event. General is registered first, but Pi prioritizes the current and default models, and search and scoped views can reorder or filter rows.
 
-**Upgrading:** Restart Pi and reselect the intended row in `/model`. Replace `pinkshift/general` with `pinkshift/pinkshift-auto` and scoped IDs such as `pinkshift/deepseek` with `pinkshift/pinkshift-deepseek`. Update saved defaults, scoped lists and host configuration yourself. There are no aliases or automatic settings edits. Public entries register at session start, so startup may fall back to a physical model.
+**Upgrading:** Stock Pi resolves CLI defaults and branch selections before `session_start`. The extension factory queues general Auto and known scopes, including temporary `pinkshift/pinkshift-auto` and `pinkshift/pinkshift-<provider>` aliases. Startup removes unselected aliases and stale scopes. Only a selected Pinkshift router can move to its exact live counterpart, retaining Pi’s effective thinking level. When a provider disappears or a collision occurs, the selected row stays registered until Pi switches away: removing it earlier can immediately select a hidden physical model with the same pair. Update stored defaults, scoped lists and host configuration to the new pairs yourself. A direct SDK host that resolves before applying the extension queue may already have selected a physical fallback; Pinkshift will not override it.
 
-Migrate by **scope**, not by prefix alone. Older `<physical-provider>/pinkshift-auto` entries were scoped to that provider, even if the provider was called `pinkshift`. A previous `pinkshift/pinkshift-deepseek` could have meant the literal provider `pinkshift-deepseek`, now `pinkshift/pinkshift-pinkshift-deepseek`. Review saved selections even if the ID still resolves: Pinkshift cannot detect providers removed before startup.
+Pi wraps virtual routes and returns no registration handle. On stock Pi, each definition’s explicit `input` array reaches the registry model by reference. Pinkshift checks that per-registration identity before claiming any queued row, then verifies the registry model object before removal. Hosts that copy the array cannot support this handoff: unmatched rows are not adopted, migrated or removed. This distinguishes independent registrations, not a security boundary against extensions sharing the same objects.
 
-- If the `pinkshift` namespace is occupied, use the badge shown for the whole group: `pinkshift-general`, `pinkshift-general-2`, etc.
+The private cache contains at most 64 current or previously available public provider IDs per agent directory, not authentication or a map of picker aliases. Writes are atomic, last writer wins. Only an exact saved canonical default can seed a collision-generated namespace or leading `provider-` escape before startup. A provider list cannot identify the historical suffix or escape, and queuing every guess could replace unrelated virtual rows. With no exact default, or for escaped legacy aliases, check the selection before sending and reselect the intended scope.
+
+Migrate by **scope**, not by prefix alone. Older `<physical-provider>/pinkshift-auto` entries were scoped to that provider, even if the provider was called `pinkshift`. A previous `pinkshift/pinkshift-deepseek` could have meant the literal provider `pinkshift-deepseek`, now `sassywares/pinkshift-pinkshift-deepseek`. Review saved selections even if the ID still resolves: Pinkshift cannot detect providers removed before startup.
+
+- If the `sassywares` namespace is occupied, use the badge shown for the whole group: `sassywares-general`, `sassywares-general-2`, etc.
 - Scoped IDs start with `pinkshift-`. Physical `auto` and IDs starting with `provider-` receive an extra `provider-` after that prefix (for example, `pinkshift-provider-auto`). If the result matches a previous scoped ID for a provider seen in the catalog, new registrations gain a leading `provider-` (for example, `provider-pinkshift-deepseek`). If the conflict appears later, the existing row keeps its ID until it is removed. Enrollment and project restrictions always use physical provider IDs.
 
 ## Compaction and recovery (Pi 1.11.0)
@@ -200,5 +205,5 @@ In a disposable fake catalog, retain approximately 450K tokens and remove the 1M
 ### P1-Q2 — opt-in installation
 
 1. In a fresh disposable setup, select a physical model and capture the settings, enrollment state and fake request counters. Load the checkout with `-e` and reload without selecting Auto.
-2. Confirm that `/model` offers one `pinkshift-auto` and one scoped choice per configured, available provider, with no startup prompt, settings change, enrollment or extra inference. Send a test message and confirm the physical model still answers.
+2. Confirm that `/model` offers one `pinkshift [sassywares]` and one scoped choice per configured, available provider, with no startup prompt, settings change, enrollment or extra inference. Send a test message and confirm the physical model still answers.
 3. Select a provider’s named Pinkshift entry explicitly and confirm subsequent dispatch is through an eligible physical model of that provider. Verify the request and summary logs rather than relying only on the selected model label.

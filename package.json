@@ -27,6 +27,7 @@
     "src/learning.ts",
     "src/models.ts",
     "src/ranking.ts",
+    "src/scope-cache.ts",
     "catalog/v1.json",
     "docs/catalog.md",
     "docs/delegation-integration.md",

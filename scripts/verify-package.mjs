@@ -19,7 +19,7 @@ const approvedFiles = [
   "catalog/v1.json", "docs/catalog.md", "docs/delegation-integration.md", "docs/p4-synthetic-benchmark.md",
   "src/affinity.ts", "src/budget.ts", "src/capabilities.ts", "src/catalog-refresh.ts", "src/catalog.ts",
   "src/child.ts", "src/delegation.ts", "src/enrollment.ts", "src/explanation.ts", "src/index.ts",
-  "src/learning.ts", "src/models.ts", "src/ranking.ts",
+  "src/learning.ts", "src/models.ts", "src/ranking.ts", "src/scope-cache.ts",
 ].sort();
 const peers = ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
 const json = path => JSON.parse(readFileSync(path, "utf8"));
@@ -159,8 +159,8 @@ async function smoke(version) {
       cwd, agentDir, modelRuntime, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(cwd), noTools: true,
     }));
     await session.bindExtensions({});
-    const scoped = modelRuntime.getModel("pinkshift", "pinkshift-fixture");
-    assert.equal(modelRuntime.getModel("pinkshift", "pinkshift-auto")?.api, "pi-virtual");
+    const scoped = modelRuntime.getModel("sassywares", "pinkshift-fixture");
+    assert.equal(modelRuntime.getModel("sassywares", "pinkshift")?.api, "pi-virtual");
     assert.equal(scoped?.api, "pi-virtual");
     await session.setModel(scoped);
     await session.prompt("hello");
