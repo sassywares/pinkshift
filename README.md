@@ -32,7 +32,9 @@ Provider-specific Auto keeps both the normal Pi chat request and any **extra, bi
 
 ## Resume a session
 
-Pi keeps the selected router on resume even though replies show the physical model. General Auto is `sassywares/pinkshift`; scoped IDs include `sassywares/pinkshift-openai-codex` and `sassywares/pinkshift-deepseek`. Existing `pinkshift/pinkshift-auto` and known `pinkshift/pinkshift-<provider>` selections migrate for the session only. Pinkshift never rewrites defaults or overrides a manual model.
+On stock Pi, the extension registers known routers before Pi resolves the saved selection. You can resume on the same router even when the last reply shows a physical model. No fork or separate launcher is needed. An SDK host that resolves the model earlier may already have selected a physical fallback. Pinkshift won’t override that choice or a manual selection.
+
+**Upgrading to 0.2.0?** Use `sassywares/pinkshift` for general Auto or `sassywares/pinkshift-<provider>` for one provider, such as `sassywares/pinkshift-openai-codex`. Pinkshift migrates identifiable `pinkshift/pinkshift-auto` and `pinkshift/pinkshift-<provider>` selections for the session only. Update saved defaults and model lists yourself, matching the original scope.
 
 Pinkshift remembers up to 64 public provider IDs per Pi agent directory in `~/.sassywares/pinkshift/`, prioritizing the selected and connected providers. This history grants no access. A known disconnected selection stays on its router and refuses to send until a permitted model is available. On first use, the agent’s saved Pinkshift default and enrollment can also identify scopes.
 
@@ -122,7 +124,7 @@ Pinkshift works alone. With [compatible Sassy Pi Extensions companions](https://
 pi update npm:@sassywares/pinkshift
 ```
 
-To uninstall instead, select a regular model, run `pi remove npm:@sassywares/pinkshift` and restart Pi. Add `--local` for a project install. To erase enrollment, learning and catalog state, close Pi and delete `pinkshift/` under the agent directory. Remove `.pi/pinkshift.json` separately if no longer needed.
+To uninstall instead, select a regular model, run `pi remove npm:@sassywares/pinkshift` and restart Pi. Add `--local` for a project install. To erase enrollment, learning and catalog state, close Pi and delete `pinkshift/` under the agent directory. To clear provider history for all agent directories, delete `~/.sassywares/pinkshift/`. Remove `.pi/pinkshift.json` separately if no longer needed.
 
 ## Contributing
 
