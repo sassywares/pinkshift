@@ -1,3 +1,5 @@
+import { isolatedHome } from "./isolated-home.ts";
+isolatedHome();
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

@@ -1,3 +1,5 @@
+import { isolatedHome } from "./isolated-home.ts";
+isolatedHome();
 import { test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

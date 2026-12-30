@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+Stock Pi can now resume a known Pinkshift router even when the last reply came from a physical model. No separate launcher is needed.
+
+- **Update saved selections.** Use `sassywares/pinkshift` for general Auto or `sassywares/pinkshift-<provider>` for one provider. Pinkshift migrates identifiable legacy selections in the session, not in your defaults.
+- **Check the scope before sending.** Pinkshift remembers provider IDs in `~/.sassywares/pinkshift/`, not credentials. A recognized disconnected scope stops rather than switching providers. For unknown or conflicting IDs, check `/model` and reselect the intended router.
+
 ## 0.1.0
 
 Pinkshift chooses a model only when you select Auto in Pi. Start with one provider in `/model`: select its Pinkshift row, send a prompt, then run `/pinkshift explain` to see which model answered and why. Select a regular model to turn routing off.

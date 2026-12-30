@@ -9,6 +9,7 @@ import { estimateTokens, getAgentDir, type ExtensionAPI, type ExtensionContext }
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { chooseProviders } from "./enrollment.js";
 import { createModelPicker, type Router } from "./models.js";
+import { scopeCache } from "./scope-cache.js";
 import { CAPS, counters, RouterLearning, workloadLimits } from "./learning.js";
 import { assessTask, type TaskKey } from "./capabilities.js";
 import { explainRanking, rankCandidates } from "./ranking.js";
@@ -118,8 +119,8 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     if (explanation) publish(null);
     explanation = undefined;
   };
-  const picker = createModelPicker(pi);
   const launch = host.inherited?.launch;
+  const picker = createModelPicker(pi, router, host.inherited ? undefined : scopeCache(getAgentDir()));
   const requiredLaunch = () => launch && pi.getFlag(launch.provider);
   const selectedLaunch = (ctx: ExtensionContext, model = ctx.model) =>
     launch && model && model === ctx.model && model.provider === launch.provider && model.id === "auto" &&
@@ -159,7 +160,13 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     if (!modelRegistry.getAvailable().some(model => model.api !== "pi-virtual") && modelRegistry.refresh) {
       try { await modelRegistry.refresh(); } catch { /* use only the available snapshot */ }
     }
-    refreshModels(modelRegistry);
+    const selected = ctx.model;
+    const { replacement } = picker.refresh(modelRegistry, selected);
+    if (replacement && ctx.model === selected && picker.owns(modelRegistry, replacement)) {
+      const level = pi.getThinkingLevel();
+      if (await pi.setModel(replacement) && ctx.model === replacement && picker.owns(modelRegistry, replacement) &&
+          pi.getThinkingLevel() !== level) pi.setThinkingLevel(level);
+    }
   });
   pi.on("model_select", (event, ctx) => {
     host.stopRefresh();
@@ -169,7 +176,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     }
     current = ctx;
     resetSelection();
-    refreshModels(ctx.modelRegistry);
+    picker.refresh(ctx.modelRegistry, ctx.model);
   });
   pi.on("thinking_level_select", resetSelection);
   pi.on("session_tree", resetSelection);
@@ -177,7 +184,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     resetSelection();
     current = undefined;
     host.close();
-    picker.clear(ctx.modelRegistry);
+    picker.clear(ctx.modelRegistry, ctx.model);
   });
   const learners = new Map<string, RouterLearning>();
   let lastRoute: { learner: RouterLearning; model: string; assessment: TaskKey } | undefined;
@@ -209,7 +216,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
       try {
         const path = enrollmentPath();
         const initial = providersFile(path, "pinkshift/config.json");
-        const choices = refreshModels(ctx.modelRegistry);
+        const { providers: choices } = picker.refresh(ctx.modelRegistry, ctx.model);
         const saved = await chooseProviders(ctx, choices, initial);
         if (saved === undefined) return;
         mkdirSync(join(getAgentDir(), "pinkshift"), { recursive: true });
@@ -246,9 +253,6 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     if (!lastTurnFailed) resetRecovery();
   });
   pi.on("agent_settled", async () => { inRun = false; lastRoute = undefined; lastTurnFailed = false; resetRecovery(); });
-  function refreshModels(registry: ExtensionContext["modelRegistry"]) {
-    return picker.refresh(registry, router);
-  }
   function router(scope: string | undefined, virtualProvider: string, virtualModel: string): Router {
       const general = scope === undefined;
       const provider = scope ?? "pinkshift";

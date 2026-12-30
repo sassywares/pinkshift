@@ -26,9 +26,19 @@ If Pi is already open, use `/reload` instead of restarting. Installing Pinkshift
 Provider-specific Auto keeps both the normal Pi chat request and any **extra, billable classifier call** with one provider. No enrollment needed.
 
 1. If you need to sign in, run `/login`, then open `/pinkshift` to refresh the provider list. Press **Esc** to close it without enrolling.
-2. In `/model` → **all**, search for `pinkshift` and select `pinkshift-openai-codex [pinkshift]` or your provider’s equivalent.
+2. In `/model` → **all**, search for `pinkshift` and select `pinkshift-openai-codex [sassywares]` or your provider’s equivalent.
 3. Send `Hello!` and wait for the reply.
 4. Run `/pinkshift explain` to see which model answered and why.
+
+## Resume a session
+
+On stock Pi, the extension registers known routers before Pi resolves the saved selection. You can resume on the same router even when the last reply shows a physical model. No fork or separate launcher is needed. An SDK host that resolves the model earlier may already have selected a physical fallback. Pinkshift won’t override that choice or a manual selection.
+
+**Upgrading to 0.2.0?** Use `sassywares/pinkshift` for general Auto or `sassywares/pinkshift-<provider>` for one provider, such as `sassywares/pinkshift-openai-codex`. Pinkshift migrates identifiable `pinkshift/pinkshift-auto` and `pinkshift/pinkshift-<provider>` selections for the session only. Update saved defaults and model lists yourself, matching the original scope.
+
+Pinkshift remembers up to 64 public provider IDs per Pi agent directory in `~/.sassywares/pinkshift/`, prioritizing the selected and connected providers. This history grants no access. A known disconnected selection stays on its router and refuses to send until a permitted model is available. On first use, the agent’s saved Pinkshift default and enrollment can also identify scopes.
+
+If a scope is unknown or evicted, Pi may restore a physical model instead. Collision names such as `sassywares-general` or `provider-pinkshift-deepseek` need an exact saved `sassywares`-family default for early restore; provider history alone cannot identify them. Pinkshift does not guess escaped legacy aliases. Check the selection and reselect the intended router in `/model` before sending.
 
 ## Commands
 
@@ -50,7 +60,7 @@ Both explanations are local. Classifier totals are cumulative for this process a
 
 ## Let Auto choose across providers
 
-In Pi’s terminal, run `/pinkshift`. Move with **↑/↓**, toggle with **Space**, then **Enter** to save or **Esc** to cancel. Select `pinkshift-auto [pinkshift]` in `/model`.
+In Pi’s terminal, run `/pinkshift`. Move with **↑/↓**, toggle with **Space**, then **Enter** to save or **Esc** to cancel. Select `pinkshift [sassywares]` in `/model`.
 
 Enroll only providers you trust with the conversation. General Auto can send chat context to a different provider on a later turn. The classifier and chat model can also use different permitted providers.
 
@@ -95,7 +105,7 @@ The bundled catalog covers eleven `openai-codex` IDs. Other models can still ans
 
 ## Troubleshooting and recovery
 
-- **No Pinkshift rows?** Check `pi list` and `pi config` in your shell, then `/reload` in Pi. Project installs require project trust. On Pi 1.11.0, saved selections can resolve before Pinkshift loads. Reselect in `/model` after startup.
+- **No Pinkshift rows?** Check `pi list` and `pi config` in your shell, then `/reload` in Pi. Project installs require project trust.
 - **Missing a provider?** Confirm a regular chat model is available in Pi. After login, open `/pinkshift` and press **Esc** to refresh without saving. Disconnected providers stay enrolled but hidden. Reconnect to uncheck one, or remove its ID from the enrollment file.
 - **General Auto won’t run?** Check that the project allows an enrolled provider. Reopen `/pinkshift` if enrollment changed during editing.
 - **No model fits?** Check credentials, image support and context size. Pinkshift won’t summarize just to switch models. If a permitted model can summarize, run `/compact`, check it succeeded, then deliberately retry. Otherwise choose a suitable model or provider. Pi controls retries; a tool exchange stays on its original model or stops.
@@ -114,7 +124,7 @@ Pinkshift works alone. With [compatible Sassy Pi Extensions companions](https://
 pi update npm:@sassywares/pinkshift
 ```
 
-To uninstall instead, select a regular model, run `pi remove npm:@sassywares/pinkshift` and restart Pi. Add `--local` for a project install. To erase enrollment, learning and catalog state, close Pi and delete `pinkshift/` under the agent directory. Remove `.pi/pinkshift.json` separately if no longer needed.
+To uninstall instead, select a regular model, run `pi remove npm:@sassywares/pinkshift` and restart Pi. Add `--local` for a project install. To erase enrollment, learning and catalog state, close Pi and delete `pinkshift/` under the agent directory. To clear provider history for all agent directories, delete `~/.sassywares/pinkshift/`. Remove `.pi/pinkshift.json` separately if no longer needed.
 
 ## Contributing
 

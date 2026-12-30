@@ -1,3 +1,5 @@
+import { isolatedHome } from "./isolated-home.ts";
+isolatedHome();
 import { test, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, existsSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -43,13 +45,13 @@ test("publishes scoped physical selections and effective thinking quietly, clear
       }
     };
     await expectNoExplanation();
-    const virtual = (id: string) => ({ provider: "pinkshift", id, api: "pi-virtual" });
+    const virtual = (id: string) => ({ provider: "sassywares", id, api: "pi-virtual" });
     const route = (id: string) => routes.get(id)!({
       model: virtual(id), messages: [{ role: "user", content: "Solve this reasoning task" }], reason: "direct", thinkingLevel: "high",
     }, { cwd: dir, modelRegistry: registry });
-    expect(await route("pinkshift-auto")).toEqual({ model, thinkingLevel: "high" });
+    expect(await route("pinkshift")).toEqual({ model, thinkingLevel: "high" });
     expect(selections).toEqual([{
-      scope: "general", virtualProvider: "pinkshift", virtualModel: "pinkshift-auto",
+      scope: "general", virtualProvider: "sassywares", virtualModel: "pinkshift",
       provider: "openai-codex", model: "gpt-6.3-astra", thinkingLevel: "high",
     }]);
     expect(notifications).toEqual([]);
@@ -86,7 +88,7 @@ test("publishes scoped physical selections and effective thinking quietly, clear
     for (const reset of ["model_select", "thinking_level_select", "session_tree", "session_shutdown"]) {
       expect(await route("pinkshift-deepseek")).toEqual({ model: deepseek, thinkingLevel: "medium" });
       expect(selections.splice(0)).toEqual([{
-        scope: "provider", virtualProvider: "pinkshift", virtualModel: "pinkshift-deepseek",
+        scope: "provider", virtualProvider: "sassywares", virtualModel: "pinkshift-deepseek",
         provider: "deepseek", model: "deepseek-flash", thinkingLevel: "medium",
       }]);
       await command("explain", explainContext);
