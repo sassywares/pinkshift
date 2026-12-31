@@ -20,6 +20,7 @@
     "src/catalog-refresh.ts",
     "src/catalog.ts",
     "src/child.ts",
+    "src/context.ts",
     "src/delegation.ts",
     "src/enrollment.ts",
     "src/explanation.ts",

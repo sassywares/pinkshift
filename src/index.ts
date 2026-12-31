@@ -5,7 +5,8 @@ import { serveChildren } from "./child.js";
 import { tmpdir } from "node:os";
 import { cleanupBudget, createBudget, reserveBudget, reconcileBudget, type BudgetHandle } from "./budget.js";
 import { AUTO_LEVELS, PIN_LEVELS, prepareDelegation, readDelegationContext, type ChildSelection } from "./delegation.js";
-import { estimateTokens, getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { capacityError, checkpoint, estimateInput, fits, type Dispatch } from "./context.js";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { chooseProviders } from "./enrollment.js";
 import { createModelPicker, type Router } from "./models.js";
@@ -190,6 +191,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
   let lastRoute: { learner: RouterLearning; model: string; assessment: TaskKey } | undefined;
   let feedbackRoute: typeof lastRoute;
   let inRun = false;
+  let dispatch: Dispatch | undefined;
   pi.registerCommand("pinkshift", {
     description: "Manage enrollment, explain the last route (/pinkshift explain [full]), or rate the response (/pinkshift feedback good|bad)",
     handler: async (args, ctx) => {
@@ -236,11 +238,15 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
     },
   });
   let lastTurnFailed = false;
+  let summaryAttempt: { selection: Dispatch["selection"]; boundary: string } | undefined;
   let retries = 0;
   const unhealthy = new Set<string>();
   const resetRecovery = () => { retries = 0; unhealthy.clear(); };
   pi.on("before_agent_start", async () => { inRun = true; lastRoute = undefined; feedbackRoute = undefined; lastTurnFailed = false; resetRecovery(); });
-  pi.on("turn_end", async (event) => {
+  pi.on("turn_end", async (event, ctx) => {
+    summaryAttempt = undefined;
+    const completed = dispatch;
+    dispatch = undefined;
     lastTurnFailed = event.message.stopReason === "error";
     const route = inRun ? lastRoute : undefined;
     lastRoute = undefined;
@@ -251,23 +257,22 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
       if (!lastTurnFailed) feedbackRoute = route;
     }
     if (!lastTurnFailed) resetRecovery();
+    if (inRun && completed && ctx?.model && ctx.model === completed.selection && picker.owns(ctx.modelRegistry, ctx.model) &&
+        event.message.provider === completed.model.provider && event.message.model === completed.model.id &&
+        (event.message.stopReason === "stop" || event.message.stopReason === "toolUse")) {
+      return checkpoint(pi, ctx, event, completed, () => {
+        summaryAttempt = { selection: completed.selection, boundary: event.toolResultEntryIds.at(-1) ?? event.messageEntryId };
+      });
+    }
   });
-  pi.on("agent_settled", async () => { inRun = false; lastRoute = undefined; lastTurnFailed = false; resetRecovery(); });
+  pi.on("agent_settled", async () => { summaryAttempt = undefined; dispatch = undefined; inRun = false; lastRoute = undefined; lastTurnFailed = false; resetRecovery(); });
   function router(scope: string | undefined, virtualProvider: string, virtualModel: string): Router {
       const general = scope === undefined;
       const provider = scope ?? "pinkshift";
       const delegated = launch?.provider === virtualProvider;
       const pin = delegated ? launch?.pin : undefined;
-      return {
-        thinkingLevels: pin ? PIN_LEVELS : AUTO_LEVELS,
-        async route(request, routeCtx) {
-          // Pi may still resolve a virtual model after abort. Reject before any classifier work.
-          if (requiredLaunch()) {
-            request.signal?.throwIfAborted();
-            if (!delegated || !selectedLaunch(routeCtx, request.model)) throw new Error(refusal);
-          }
-          const epoch = selectionEpoch;
-          const allowed = restrictions(routeCtx.cwd);
+      function permittedProviders(cwd: string) {
+          const allowed = restrictions(cwd);
           const inherited = host.inherited;
           const enrolled = general ? providersFile(enrollmentPath(), "pinkshift/config.json") ?? [] : undefined;
           if (enrolled && !enrolled.length) {
@@ -284,6 +289,27 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
           }
           const scopedProviders = (enrolled ?? [provider]).filter(id => (!allowed || allowed.includes(id)) && (!inherited || inherited.providers.includes(id)));
           if (!scopedProviders.length) throw new Error("Pinkshift: delegated provider scope permits no Auto providers.");
+          return scopedProviders;
+      }
+      return {
+        thinkingLevels: pin ? PIN_LEVELS : AUTO_LEVELS,
+        async route(request, routeCtx) {
+          if (request.reason !== "direct") dispatch = undefined;
+          // Pi may still resolve a virtual model after abort. Reject before any classifier work.
+          if (requiredLaunch()) {
+            request.signal?.throwIfAborted();
+            if (!delegated || !selectedLaunch(routeCtx, request.model)) throw new Error(refusal);
+          }
+          const epoch = selectionEpoch;
+          const scopedProviders = permittedProviders(routeCtx.cwd);
+          const routed = (model: Dispatch["model"], thinkingLevel: Dispatch["thinkingLevel"]) => {
+            if (inRun && request.reason !== "direct" && epoch === selectionEpoch) {
+              const selection = request.model;
+              dispatch = { selection, model, thinkingLevel, permitted: () => epoch === selectionEpoch &&
+                picker.owns(routeCtx.modelRegistry, selection) && permittedProviders(routeCtx.cwd).includes(model.provider) };
+            }
+            return { model, thinkingLevel };
+          };
           if (delegated) picker.known.add(request.model);
           host.setScope(scopedProviders, routeCtx.cwd, general, request.model);
           // Resolve pins exactly in the child's catalog. Pi CLI's fuzzy/custom model
@@ -294,37 +320,26 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             throw new Error(`Pinkshift: delegated pin ${pin.provider}/${pin.model} is unavailable or outside provider scope`);
           }
           const hasImage = request.messages.some(includesImage);
-          // Combine Pi's transcript estimate with the most recent measured usage; either can
-          // exceed the other after model switches, compaction, or unusually token-dense text.
-          const estimated = request.messages.reduce((sum, message) => sum + estimateTokens(message), 0);
-          let measured = 0;
-          for (let i = request.messages.length - 1; i >= 0; i--) {
-            const message = request.messages[i];
-            if (message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted" && message.usage) {
-              const usage = message.usage;
-              measured = (usage.totalTokens || usage.input + usage.output + usage.cacheRead + usage.cacheWrite) +
-                request.messages.slice(i + 1).reduce((sum, trailing) => sum + estimateTokens(trailing), 0);
-              break;
-            }
-          }
-          const input = Math.max(estimated, measured);
+          const input = estimateInput(request.messages, request.reason === "direct" ? undefined : routeCtx.sessionManager);
           const catalog = target ? [target] : routeCtx.modelRegistry.getAll();
-          const candidates = catalog.filter((model) =>
-            scopedProviders.includes(model.provider) && model.api !== "pi-virtual" &&
-            routeCtx.modelRegistry.hasConfiguredAuth(model) && model.input.includes("text") &&
-            (!hasImage || model.input.includes("image")) &&
-            Number.isFinite(model.contextWindow) && Number.isFinite(model.maxTokens) &&
-            model.contextWindow > 0 && model.maxTokens > 0 &&
-            input + reserve(input, model.maxTokens) < model.contextWindow);
-          if (!candidates.length) {
-            if (pin) throw new Error(`Pinkshift: no authenticated match safely fits this request for delegated pin ${pin.provider}/${pin.model}. Check its credentials, input support and context window.`);
-            throw new Error(`Pinkshift: no authenticated ${provider} model safely fits this request. If a permitted summary model is available, explicitly run Pi /compact, then deliberately retry; compaction alone will not resume this request. Otherwise select a suitable model or provider.`);
-          }
           const sticky = request.reason === "retry" ? request.failed : request.previous;
-          let previous = sticky && candidates.find((model) => model.id === sticky.model.id && model.provider === sticky.model.provider);
           const toolTurn = request.reason !== "direct" && pendingTool(request.messages);
-          if (toolTurn && !previous) {
-            throw new Error("Pinkshift: the model for this tool continuation is unavailable or no longer fits. Check the provider or compact manually before trying again.");
+          const matches = (model: Dispatch["model"]) => model.id === sticky?.model.id && model.provider === sticky.model.provider;
+          const authenticated = catalog.filter(model => scopedProviders.includes(model.provider) && model.api !== "pi-virtual" &&
+            routeCtx.modelRegistry.hasConfiguredAuth(model));
+          const compatible = authenticated.filter(model => model.input.includes("text") && (!hasImage || model.input.includes("image")));
+          const candidates = compatible.filter(model => fits(input, model));
+          let previous = candidates.find(matches);
+          if (!candidates.length || (toolTurn && !previous)) {
+            const subject = pin ? `delegated pin ${pin.provider}/${pin.model}` : provider;
+            const label = toolTurn ? `${subject} tool continuation` : subject;
+            const eligible = toolTurn ? compatible.filter(matches) : compatible;
+            if (toolTurn && !authenticated.some(matches)) {
+              throw new Error(`Pinkshift: the original model for this ${label} is unavailable. Check the provider, permissions and credentials.`);
+            }
+            if (!authenticated.length) throw new Error(`Pinkshift: no authenticated model is available for ${label}. Check provider availability and credentials.`);
+            if (!eligible.length) throw new Error(`Pinkshift: ${hasImage ? "image" : "text"} input is unsupported for ${label}. Choose a compatible model.`);
+            throw capacityError(label, input, eligible);
           }
           if (request.reason === "retry") {
             // Pi owns backoff and whether a failure is retryable. Bound our dispatches even
@@ -342,7 +357,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
           if (pin && target) {
             // Pi's startup settings lookup saw the launch alias, not the physical pin.
             const thinkingLevel = pin.thinkingLevel ?? pi.getSettings().modelThinkingLevels?.[`${target.provider}/${target.id}`] ?? request.thinkingLevel;
-            return { model: target, thinkingLevel: clampThinkingLevel(target, thinkingLevel) };
+            return routed(target, clampThinkingLevel(target, thinkingLevel));
           }
           const snapshot = host.catalog();
           let learner = learners.get(routeCtx.cwd);
@@ -432,7 +447,7 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             if (!scopedProviders.includes(item.provider)) reasons.push("outside provider scope");
             else if (!routeCtx.modelRegistry.hasConfiguredAuth(item)) reasons.push("no configured authentication");
             if (!item.input.includes("text") || (hasImage && !item.input.includes("image"))) reasons.push("input modality");
-            if (!Number.isFinite(item.contextWindow) || !Number.isFinite(item.maxTokens) || item.contextWindow <= 0 || item.maxTokens <= 0 || input + reserve(input, item.maxTokens) >= item.contextWindow) reasons.push("context fit");
+            if (!fits(input, item)) reasons.push("context fit");
             return `${item.provider}/${item.id} (${reasons.join(", ")})`;
           });
           explanation = {
@@ -444,15 +459,17 @@ export default function pinkshift(pi: ExtensionAPI, host = createRoutingHost()) 
             calls: counters.calls, estimated: counters.estimatedDollars, reported: counters.reportedDollars,
           };
           publish({ scope: general ? "general" : "provider", virtualProvider, virtualModel, provider: model.provider, model: model.id, thinkingLevel });
-          return { model, thinkingLevel };
+          return routed(model, thinkingLevel);
         },
       };
   }
   // Predispatch checks lack the incoming prompt, and error-triggered checks may
-  // follow a failed route. Leave ordinary in-run threshold compaction to Pi.
+  // follow a failed route. Don't pay twice if Pi also checks a boundary
+  // just attempted by Pinkshift. Usage and router state don't change context.
   pi.on("session_before_compact", async (event, ctx) => {
-    if (event.reason === "threshold" && (!inRun || lastTurnFailed) &&
-        picker.owns(ctx.modelRegistry, ctx.model)) {
+    if (event.reason !== "threshold" || !picker.owns(ctx.modelRegistry, ctx.model)) return;
+    if (!inRun || lastTurnFailed || (summaryAttempt && summaryAttempt.selection === ctx.model &&
+        event.branchEntries.findLast(entry => entry.type !== "usage" && entry.type !== "custom")?.id === summaryAttempt.boundary)) {
       return { cancel: true };
     }
   });

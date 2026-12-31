@@ -5,6 +5,8 @@ import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { convertToLlm, SessionManager } from "@earendil-works/pi-coding-agent";
 import { DELEGATION_ENV } from "../src/delegation.js";
 import pinkshift, { createRoutingHost } from "../src/index.js";
 
@@ -85,7 +87,7 @@ function pinnedChild(cwd: string) {
   const alternate = { ...target, id: "alternate", input: ["text", "image"], contextWindow: 100000 };
   const catalog: any[] = [target, alternate];
   const handlers = new Map<string, Function>();
-  const settings = { modelThinkingLevels: { "a/fixed": "off" } };
+  const settings = { compaction: { keepRecentTokens: 0 }, modelThinkingLevels: { "a/fixed": "off" } };
   pinkshift({
     on: (n: string, f: Function) => handlers.set(n, f), registerCommand() {}, registerFlag() {},
     getFlag: (name: string) => name === provider, getSettings: () => settings,
@@ -117,16 +119,53 @@ test("a delegated route refuses a stale selection or aborted request before rout
   } finally { warning.mockRestore(); host.close(); }
 });
 
+test("a delegated checkpoint uses only the exact pin before its tool continuation", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "pinkshift-checkpoint-pin-"));
+  const { ctx, route, handlers, target, host } = pinnedChild(dir);
+  try {
+    const manager = SessionManager.inMemory(dir);
+    manager.appendMessage({ role: "user", content: "x".repeat(4000), timestamp: 1 });
+    const message = { role: "assistant" as const, api: target.api, provider: target.provider, model: target.id, timestamp: 2,
+      stopReason: "toolUse" as const, content: [{ type: "toolCall" as const, id: "once", name: "fixture", arguments: {} }],
+      usage: { input: 3600, output: 16, cacheRead: 0, cacheWrite: 0, totalTokens: 3616,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+    const messageEntryId = manager.appendMessage(message);
+    const tool = { role: "toolResult" as const, toolCallId: "once", toolName: "fixture", isError: false, timestamp: 3,
+      content: [{ type: "text" as const, text: "done" }] };
+    const toolId = manager.appendMessage(tool);
+    const projection = manager.buildSessionProjection();
+    const attempts: unknown[] = [];
+    Object.assign(ctx.modelRegistry, { streamSimple(model: unknown) {
+      attempts.push(model);
+      const stream = createAssistantMessageEventStream();
+      stream.end({ ...message, stopReason: "stop", content: [{ type: "text", text: "summary" }] });
+      return stream;
+    } });
+    await handlers.get("before_agent_start")!();
+    expect((await route()).model).toBe(target);
+    const draft = await handlers.get("turn_end")!({ message, messageEntryId, toolResultEntryIds: [toolId], entries: [],
+      context: { pendingMessages: [], contextEntries: projection.entries, llmMessages: convertToLlm(projection.messages) } },
+      { ...ctx, sessionManager: manager, hasPendingMessages: () => false, ui: { notify() {} } });
+    expect(attempts).toEqual([target]);
+    expect(draft.entries[0]).toMatchObject({ type: "compaction", firstKeptEntryId: messageEntryId, summary: "summary" });
+    manager.appendCompaction(draft.entries[0].summary, messageEntryId, 3617);
+    Object.assign(ctx, { sessionManager: manager });
+    const next = await route({ reason: "continuation", previous: { model: target },
+      messages: convertToLlm(manager.buildSessionProjection().messages) });
+    expect(next.model).toBe(target);
+  } finally { host.close(); rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("exact pins require compatible input, authentication and headroom and cannot fail over on retry", async () => {
   const dir = mkdtempSync(join(tmpdir(), "pinkshift-pin-"));
   const { ctx, route, target, alternate, host } = pinnedChild(dir);
   try {
     expect(await route()).toEqual({ model: target, thinkingLevel: "off" });
-    await expect(route({ messages: [{ role: "user", content: [{ type: "image", data: "fake", mimeType: "image/png" }] }] })).rejects.toThrow("safely fits");
+    await expect(route({ messages: [{ role: "user", content: [{ type: "image", data: "fake", mimeType: "image/png" }] }] })).rejects.toThrow("image input is unsupported");
     await expect(route({ messages: [{ role: "user", content: "x".repeat(20000) }] })).rejects.toThrow("safely fits");
-    await expect(route({ messages: [{ role: "assistant", content: [], usage: { totalTokens: 3616 } }] })).rejects.toThrow("safely fits");
+    await expect(route({ messages: [{ role: "assistant", content: [], usage: { totalTokens: 3616 } }] })).rejects.toThrow("estimated input 3616 tokens + 16384 headroom must be below 20000");
     ctx.modelRegistry.hasConfiguredAuth = () => false;
-    await expect(route()).rejects.toThrow("safely fits");
+    await expect(route()).rejects.toThrow("no authenticated model");
     ctx.modelRegistry.hasConfiguredAuth = () => true;
     await expect(route({ reason: "continuation", previous: { model: alternate },
       messages: [{ role: "toolResult", content: [] }] })).rejects.toThrow("tool continuation");
