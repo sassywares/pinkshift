@@ -3,8 +3,9 @@ isolatedHome();
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
 import pinkshift from "../src/index.ts";
+import { checkpoint, estimateInput } from "../src/context.ts";
 import { CAPS, counters, RouterLearning } from "../src/learning.ts";
 import {
   createAgentSession,
@@ -45,19 +46,22 @@ async function scratchDir(existingDir?: string) {
   return dir;
 }
 
-async function fixture(compaction: boolean, existingDir?: string, keepRecentTokens?: number, codex?: any[]) {
+async function fixture(enabled: boolean, existingDir?: string, compaction = {}, codex?: any[]) {
   const dir = await scratchDir(existingDir);
   const fixtureProvider = codex ? "openai-codex" : provider;
-  const initialModel = codex ? "gpt-6-luna" : small;
+  const initialModel = codex ? codex.find(m => m.id === "gpt-6-luna")?.id ?? codex[0].id : small;
   const settingsPath = join(dir, "settings.json");
-  const settings = JSON.stringify({ defaultProvider: fixtureProvider, defaultModel: initialModel, compaction: { enabled: compaction, ...(keepRecentTokens === undefined ? {} : { keepRecentTokens }) }, retry: { enabled: false } });
+  const settings = JSON.stringify({ defaultProvider: fixtureProvider, defaultModel: initialModel, compaction: { enabled, ...compaction }, retry: { enabled: false } });
   await writeFile(settingsPath, settings);
   const requests: string[] = [];
   const payloads: any[] = [];
   let summaries = 0;
-  let failNextRequest = false;
+  let failNextRequest: string | undefined;
+  let onSummary: ((message: AssistantMessage) => void) | undefined;
   let callToolNext = false;
   let toolExecutions = 0;
+  let nextUsage = 1, toolOutput = "done", failAfterTool = false;
+  let onTool: (() => Promise<void>) | undefined;
   let steerDuringTool: string | undefined;
   let custom: string | undefined;
   const runtime = await ModelRuntime.create({
@@ -79,16 +83,26 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
       const message = {
         role: "assistant" as const, content: [{ type: "text" as const, text: "fixture response" }],
         api: model.api, provider: model.provider, model: model.id,
-        usage: { input: 0, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 1,
+        usage: { input: nextUsage - 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: nextUsage,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
         stopReason: "stop" as const, timestamp: Date.now(),
       };
-      if (failNextRequest) {
-        failNextRequest = false;
-        const failure = { ...message, stopReason: "error" as const, errorMessage: "fixture summary failure" };
+      nextUsage = 1;
+      if (onSummary && context.messages.some(m => m.role === "user" && JSON.stringify(m.content).includes("<conversation>"))) {
+        const summary: AssistantMessage = message;
+        onSummary(summary);
+        if (summary.stopReason === "error" || summary.stopReason === "aborted") {
+          stream.push({ type: "error", reason: summary.stopReason, error: summary });
+        } else {
+          stream.push({ type: "done", reason: summary.stopReason, message: summary });
+        }
+      } else if (failNextRequest) {
+        const failure = { ...message, stopReason: "error" as const, errorMessage: failNextRequest };
+        failNextRequest = undefined;
         stream.push({ type: "error", reason: "error", error: failure });
       } else if (callToolNext) {
         callToolNext = false;
+        if (failAfterTool) failNextRequest = "fixture summary failure";
         const toolMessage = { ...message, content: [{ type: "toolCall" as const, id: "fixture-once", name: "fixture_counted", arguments: {} }], stopReason: "toolUse" as const };
         stream.push({ type: "done", reason: "toolUse", message: toolMessage });
       } else {
@@ -112,8 +126,9 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
       pi.registerTool({ name: "fixture_counted", label: "Counted fixture", description: "Counts executions", parameters: { type: "object", properties: {} } as never,
         execute: async () => {
           toolExecutions++;
+          await onTool?.();
           if (steerDuringTool) await session.steer(steerDuringTool);
-          return { content: [{ type: "text", text: "done" }], details: {} };
+          return { content: [{ type: "text", text: toolOutput }], details: {} };
         } });
     }],
   });
@@ -125,11 +140,18 @@ async function fixture(compaction: boolean, existingDir?: string, keepRecentToke
     resourceLoader: loader, sessionManager: history, settingsManager, noTools: true,
   });
   cleanups.push(async () => { session.dispose(); });
-  await session.bindExtensions({});
-  return { dir, settingsPath, settings, runtime, history, session, requests, payloads,
+  const warnings: string[] = [];
+  await session.bindExtensions({ onError: error => warnings.push(error.error) });
+  return { dir, settingsPath, settings, settingsManager, runtime, history, session, requests, payloads, warnings,
     removeLarge() { runtime.unregisterProvider(fixtureProvider); register(false); },
-    failNextRequest() { failNextRequest = true; },
+    failNextRequest(error = "fixture summary failure") { failNextRequest = error; },
+    onSummary(handler: (message: AssistantMessage) => void) { onSummary = handler; },
     callToolNext(steer?: string) { callToolNext = true; steerDuringTool = steer; },
+    measureNext(tokens: number) { nextUsage = tokens; },
+    countedTool(tokens: number, options: { failSummary?: boolean; onTool?: () => Promise<void>; outputTokens?: number } = {}) {
+      callToolNext = true; nextUsage = tokens; toolOutput = "t".repeat((options.outputTokens ?? 209) * 4);
+      failAfterTool = !!options.failSummary; onTool = options.onTool;
+    },
     appendContext(text: string) { custom = text; },
     get toolExecutions() { return toolExecutions; }, get summaries() { return summaries; } };
 }
@@ -542,6 +564,211 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     expect((await general.route({ messages: [], thinkingLevel: "off" }, { cwd: f.dir, modelRegistry: registry })).model.provider).toBe("sassywares");
   });
 
+  for (const mode of ["enabled", "disabled", "failed", "override"] as const) {
+    test(`500K/128K: compact before a measured tool continuation hits the dispatch limit (${mode})`, async () => {
+      const id = "gpt-6-terra";
+      const overrides = mode === "override" ? { modelOverrides: { "sassywares/pinkshift-openai-codex": { keepRecentTokens: 400_000 } } } : {};
+      const f = await fixture(mode !== "disabled", undefined, overrides, [
+        { id, contextWindow: 500_000, maxTokens: 128_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      ]);
+      await f.session.setModel(f.runtime.getModel("sassywares", "pinkshift-openai-codex")!);
+      f.session.extensionRunner.setUIContext({ notify: (text: string) => f.warnings.push(text) } as never, "rpc");
+      // A response on the active branch measured the old prefix; the next input is 370649.
+      await f.session.prompt("old".repeat(200_000));
+      f.history.appendMessage({ role: "user", content: "recent".repeat(15_000), timestamp: 2 });
+      f.history.appendMessage({ role: "assistant", content: [{ type: "text", text: "ok" }], api: "openai-completions",
+        provider: "openai-codex", model: id, stopReason: "stop", timestamp: 3,
+        usage: { input: 370_647, output: 1, totalTokens: 370_648, cacheRead: 0, cacheWrite: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } });
+      f.countedTool(372_017, { failSummary: mode === "failed" });
+      await f.session.prompt("tool");
+      expect(f.toolExecutions).toBe(1);
+      expect(estimateInput(f.payloads[1])).toBe(370_649);
+      const entries = f.history.getEntries();
+      const tool = entries.find(e => e.type === "message" && e.message.role === "toolResult");
+      expect(tool?.type === "message" && estimateTokens(tool.message)).toBe(209);
+      const checkpoints = entries.filter(e => e.type === "compaction");
+      if (mode === "failed") expect(f.warnings.join(" ")).toContain("fixture summary failure");
+      else expect(f.warnings).toEqual([]);
+      if (mode === "enabled") {
+        expect(checkpoints).toHaveLength(1);
+        expect(f.requests).toEqual([id, id, id, id]); // old turn, tool call, summary, natural continuation
+        expect(f.payloads[2].some((m: any) => m.role === "toolResult")).toBe(false);
+        expect(f.payloads[3].some((m: any) => m.role === "toolResult")).toBe(true);
+        expect(f.payloads[3].reduce((n: number, m: any) => n + estimateTokens(m), 0)).toBeLessThan(30_000);
+        expect((f.session.messages.at(-1) as any).stopReason).toBe("stop");
+      } else {
+        expect(checkpoints).toHaveLength(0);
+        expect(f.requests).toEqual(mode === "failed" ? [id, id, id] : [id, id]);
+        const error = (f.session.messages.at(-1) as any).errorMessage;
+        expect(error).toContain("372226");
+        expect(error).toContain("500000");
+        expect(error).toContain("128000");
+        expect(error).toContain("/compact");
+        expect(error).not.toContain("no authenticated");
+      }
+    });
+  }
+
+  for (const [label, window, output, measured, reserveTokens] of [
+    ["exact strict equality", 500_000, 128_000, 371_999, 128_000],
+    ["growing 20% reserve", 1_000_000, 8192, 830_000, 166_000],
+    ["zero allowance at the last token", 500_000, 128_000, 371_999, 0],
+  ] as const) test(`projects headroom through the next request: ${label}`, async () => {
+    const id = "fixture-boundary";
+    const f = await fixture(true, undefined, {
+      modelOverrides: { "sassywares/pinkshift-openai-codex": { reserveTokens } },
+    }, [{ id, contextWindow: window, maxTokens: output, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }]);
+    await f.session.setModel(f.runtime.getModel("sassywares", "pinkshift-openai-codex")!);
+    f.history.appendMessage({ role: "user", content: "old".repeat(30_000), timestamp: 1 });
+    f.measureNext(measured);
+    await f.session.prompt("recent".repeat(15_000));
+    expect(f.history.getEntries().filter(e => e.type === "compaction")).toHaveLength(1);
+    await f.session.prompt("x");
+    expect(f.requests).toEqual([id, id, id]);
+    expect(await readFile(f.settingsPath, "utf8")).toBe(f.settings);
+  });
+
+  for (const mode of ["accepted", "error", "aborted", "cancelled", "length", "empty", "malformed", "verbose", "revoked"] as const) {
+    test(`one paid summary at overlapping native threshold, including discarded usage: ${mode}`, async () => {
+      const f = await fixture(true);
+      await f.session.setModel(autoModel(f.runtime));
+      f.history.appendMessage({ role: "user", content: "old".repeat(40_000), timestamp: 1 });
+      f.measureNext(990_000);
+      f.onSummary(message => {
+        message.usage.input = 123;
+        message.usage.totalTokens = 124;
+        message.usage.cost.input = message.usage.cost.total = 0.25;
+        if (mode === "cancelled") f.session.agent.abort();
+        if (mode === "revoked") f.removeLarge();
+        if (mode === "length" || mode === "aborted" || mode === "error") message.stopReason = mode;
+        if (mode === "empty") message.content = [{ type: "text", text: "  " }];
+        if (mode === "malformed") message.content = [{ type: "text", text: 123 as never }];
+        if (mode === "verbose") message.content = [{ type: "text", text: "x".repeat(130_000) }];
+      });
+      await f.session.prompt("recent".repeat(15_000));
+      expect(f.requests).toEqual([large, large]);
+      const entries = f.history.getEntries();
+      expect(entries.filter(e => e.type === "compaction")).toHaveLength(mode === "accepted" ? 1 : 0);
+      expect(entries.filter(e => e.type === "usage")).toHaveLength(mode === "accepted" ? 0 : 1);
+      const stats = f.session.getSessionStats();
+      expect(stats.tokens.total).toBe(990_124);
+      expect(stats.cost).toBe(0.25);
+      if (mode !== "accepted") expect(f.session.messages.some(m => m.role === "user" && m.content === "old".repeat(40_000))).toBe(true);
+    });
+  }
+
+  test("a shorter summary still must fit together with the retained tail", async () => {
+    const f = await fixture(true, undefined, { keepRecentTokens: 100_000 }, [
+      { id: "fixture-tight", contextWindow: 200_000, maxTokens: 60_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+    ]);
+    await f.session.setModel(f.runtime.getModel("sassywares", "pinkshift-openai-codex")!);
+    f.history.appendMessage({ role: "user", content: "old".repeat(60_000), timestamp: 1 });
+    f.history.appendMessage({ role: "user", content: "x".repeat(360_000), timestamp: 2 });
+    f.countedTool(141_000, { outputTokens: 24_000 });
+    f.onSummary(message => { message.content = [{ type: "text", text: "y".repeat(120_000) }]; });
+    await f.session.prompt("tool");
+    expect(f.requests).toHaveLength(2);
+    expect(f.toolExecutions).toBe(1);
+    expect(f.history.getEntries().some(e => e.type === "compaction")).toBe(false);
+    expect((f.session.messages.at(-1) as any).errorMessage).toContain("tool continuation");
+  });
+
+  test("editing the projected prefix invalidates old measurements, not later responses", async () => {
+    const f = await fixture(false);
+    await f.session.setModel(autoModel(f.runtime));
+    f.measureNext(900_000);
+    await f.session.prompt("x".repeat(500_000));
+    const first = f.history.getBranch().find(e => e.type === "message" && e.message.role === "user")!;
+    f.history.appendContextEdit(first.id, { content: "replacement" });
+    f.measureNext(910_000);
+    await f.session.prompt("continue");
+    expect(f.requests).toEqual([large, large]);
+    expect(f.payloads[1].some((m: any) => m.content === "replacement")).toBe(true);
+    await f.session.prompt("another");
+    expect(f.requests).toHaveLength(2);
+    expect((f.session.messages.at(-1) as any).errorMessage).toContain("910002");
+  });
+
+  test("invalid ordinary or selection-specific settings never authorize a summary", async () => {
+    const selection = { provider: "sassywares", id: scopedId };
+    const key = `sassywares/${scopedId}`;
+    for (const compaction of [
+      { reserveTokens: -1, modelOverrides: { [key]: { reserveTokens: 1 } } },
+      { keepRecentTokens: 0.5 },
+      { modelOverrides: { [key]: [] } },
+      { modelOverrides: { [key]: { reserveTokens: Number.MAX_SAFE_INTEGER + 1 } } },
+      { modelOverrides: { [key]: { keepRecentTokens: "1" } } },
+    ]) {
+      const warnings: string[] = [];
+      const pi = { getSettings: () => ({ compaction }) };
+      const ctx = { ui: { notify: (message: string) => warnings.push(message) } };
+      const event = { entries: [], context: { pendingMessages: [] } };
+      expect(await checkpoint(pi as never, ctx as never, event as never, { selection } as never,
+        () => { throw new Error("unexpected summary"); })).toBeUndefined();
+      expect(warnings.join(" ")).toContain("Invalid compaction.");
+    }
+  });
+
+  test("a transient continuation retries after a checkpoint without replaying the tool", async () => {
+    const f = await fixture(true);
+    f.settingsManager.applyOverrides({ retry: { enabled: true, baseDelayMs: 1, maxRetries: 1 } });
+    await f.session.setModel(autoModel(f.runtime));
+    f.history.appendMessage({ role: "user", content: "old".repeat(40_000), timestamp: 1 });
+    f.history.appendMessage({ role: "user", content: "recent".repeat(15_000), timestamp: 2 });
+    f.countedTool(830_000);
+    f.onSummary(() => f.failNextRequest("HTTP 503 overloaded"));
+    await f.session.prompt("tool");
+    expect(f.requests).toEqual([large, large, large, large]);
+    expect(f.toolExecutions).toBe(1);
+    expect(f.history.getEntries().filter(e => e.type === "compaction")).toHaveLength(1);
+    for (const payload of f.payloads.slice(2)) {
+      expect(payload.filter((m: any) => m.role === "toolResult")).toHaveLength(1);
+      expect(payload.some((m: any) => m.stopReason === "error")).toBe(false);
+    }
+    expect((f.session.messages.at(-1) as any).stopReason).toBe("stop");
+    expect(await readFile(f.settingsPath, "utf8")).toBe(f.settings);
+  });
+
+  test("a completed answer can checkpoint without scheduling any extra turn", async () => {
+    const f = await fixture(true);
+    await f.session.setModel(autoModel(f.runtime));
+    await f.session.prompt("old".repeat(80_000));
+    // This model's 20% growth reserve dominates its 8K output limit.
+    f.measureNext(830_000);
+    await f.session.prompt("recent".repeat(15_000));
+    expect(f.requests).toEqual([large, large, large]);
+    expect(f.history.getEntries().filter(e => e.type === "compaction")).toHaveLength(1);
+    await f.session.prompt("next");
+    expect(f.requests).toHaveLength(4);
+    expect(f.history.getEntries().filter(e => e.type === "compaction")).toHaveLength(1);
+  });
+
+  for (const mode of ["early", "small reserve", "physical", "revoked"] as const) {
+    test(`200K/60K: conditional checkpoint before the next turn (${mode})`, async () => {
+      const id = "fixture-200k";
+      const settings = mode === "small reserve" ? { modelOverrides: { "sassywares/pinkshift-openai-codex": { reserveTokens: 2000 } } } : {};
+      const f = await fixture(true, undefined, settings, [
+        { id, contextWindow: 200_000, maxTokens: 60_000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      ]);
+      if (mode !== "physical") await f.session.setModel(f.runtime.getModel("sassywares", "pinkshift-openai-codex")!);
+      f.history.appendMessage({ role: "user", content: "old".repeat(80_000), timestamp: 1 });
+      f.history.appendMessage({ role: "user", content: "recent".repeat(15_000), timestamp: 2 });
+      // Still routable, but another default-sized chunk would cross 140K.
+      f.countedTool(130_000, mode === "revoked" ? { onTool: async () => {
+        await mkdir(join(f.dir, ".pi"), { recursive: true });
+        await writeFile(join(f.dir, ".pi", "pinkshift.json"), JSON.stringify({ providers: [] }));
+      } } : {});
+      const before = await readFile(f.settingsPath, "utf8");
+      await f.session.prompt("tool");
+      expect(await readFile(f.settingsPath, "utf8")).toBe(before);
+      expect(f.toolExecutions).toBe(1);
+      expect(f.history.getEntries().filter(e => e.type === "compaction")).toHaveLength(mode === "early" ? 1 : 0);
+      expect(f.requests).toEqual(mode === "early" ? [id, id, id] : mode === "revoked" ? [id] : [id, id]);
+      if (mode === "revoked") expect((f.session.messages.at(-1) as any).errorMessage).toContain("prohibited");
+    });
+  }
+
   for (const enabled of [true, false]) {
     test(`450K retained context never downshifts or summarizes (compaction ${enabled ? "on" : "off"})`, async () => {
       const f = await fixture(enabled);
@@ -562,11 +789,11 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     expect(f.summaries).toBe(0);
     const last = f.session.messages.at(-1);
     expect(last?.role).toBe("assistant");
-    expect(last && "errorMessage" in last ? last.errorMessage : "").toContain("no authenticated");
+    expect(last && "errorMessage" in last ? last.errorMessage : "").toContain("estimated input");
   });
 
   for (const mode of ["short", "long", "failed", "disabled"] as const) test(`450K target loss requires deliberate recovery: ${mode}`, async () => {
-    const f = await fixture(mode !== "disabled", undefined, mode === "long" ? 300_000 : 1_000);
+    const f = await fixture(mode !== "disabled", undefined, { keepRecentTokens: mode === "long" ? 300_000 : 1_000 });
     await f.session.setModel(autoModel(f.runtime));
     // Multiple turns let Pi compact older entries while optionally retaining a large tail.
     for (let i = 0; i < 3; i++) await f.session.prompt(`${i}:` + "x".repeat(600_000));
@@ -583,7 +810,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
       await f.session.prompt("deliberate retry without compaction");
       expect(f.requests.length).toBe(before);
       expect(f.summaries).toBe(0);
-      expect((f.session.messages.at(-1) as any).errorMessage).toContain("no authenticated");
+      expect((f.session.messages.at(-1) as any).errorMessage).toContain("estimated input");
       return;
     }
     // The explicitly selected physical model supplies the fake summary path.
@@ -610,7 +837,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
       expect(input + Math.max(16384, 8192, Math.ceil(input * 0.2))).toBeLessThan(272_000);
     } else {
       expect(f.requests.length).toBe(before + 1);
-      expect((f.session.messages.at(-1) as any).errorMessage).toContain("no authenticated");
+      expect((f.session.messages.at(-1) as any).errorMessage).toContain("estimated input");
       const input = f.session.messages.reduce((sum, message) => sum + estimateTokens(message), 0);
       expect(input + Math.max(16384, 8192, Math.ceil(input * 0.2))).toBeGreaterThanOrEqual(272_000);
     }
@@ -618,7 +845,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
   });
 
   test("explicit recovery does not replay a completed SDK tool", async () => {
-    const f = await fixture(true, undefined, 1_000);
+    const f = await fixture(true, undefined, { keepRecentTokens: 1_000 });
     await f.session.setModel(autoModel(f.runtime));
     f.callToolNext();
     await f.session.prompt("execute the fixture tool");
@@ -841,7 +1068,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     const image = [{ type: "image", data: "AA==", mimeType: "image/png" }];
     const projected = projectedContext(ctx, [...request.messages, { role: "custom", content: image }]);
     await expect(route!({ ...request, reason: "user", messages: [...request.messages, { role: "user", content: image }] }, projected))
-      .rejects.toThrow("no authenticated");
+      .rejects.toThrow("image input is unsupported");
     const configDir = join(f.dir, ".pi");
     await mkdir(configDir, { recursive: true });
     await writeFile(join(configDir, "pinkshift.json"), JSON.stringify({ providers: [] }));
@@ -851,7 +1078,7 @@ describe("P1 real Pi SDK with disposable fake catalog", () => {
     await writeFile(join(configDir, "pinkshift.json"), JSON.stringify({ providers: provider }));
     await expect(route!(request, ctx)).rejects.toThrow("invalid .pi/pinkshift.json");
     await rm(join(configDir, "pinkshift.json"));
-    await expect(route!({ ...request, messages: [{ role: "user", content: [{ type: "image", data: "AA==", mimeType: "image/png" }] }] }, ctx)).rejects.toThrow("no authenticated");
+    await expect(route!({ ...request, messages: [{ role: "user", content: [{ type: "image", data: "AA==", mimeType: "image/png" }] }] }, ctx)).rejects.toThrow("image input is unsupported");
     await expect(route!(request, { ...ctx, modelRegistry: { ...registry, hasConfiguredAuth: () => false } })).rejects.toThrow("no authenticated");
   });
 

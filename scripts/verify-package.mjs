@@ -18,7 +18,7 @@ export const stableVersion = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const approvedFiles = [
   "catalog/v1.json", "docs/catalog.md", "docs/delegation-integration.md", "docs/p4-synthetic-benchmark.md",
   "src/affinity.ts", "src/budget.ts", "src/capabilities.ts", "src/catalog-refresh.ts", "src/catalog.ts",
-  "src/child.ts", "src/delegation.ts", "src/enrollment.ts", "src/explanation.ts", "src/index.ts",
+  "src/child.ts", "src/context.ts", "src/delegation.ts", "src/enrollment.ts", "src/explanation.ts", "src/index.ts",
   "src/learning.ts", "src/models.ts", "src/ranking.ts", "src/scope-cache.ts",
 ].sort();
 const peers = ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent", "@earendil-works/pi-tui"];
